@@ -21,6 +21,15 @@ if grep -rnE --include='*.hcl' '(^|[^A-Za-z0-9_])NOMAD_[A-Z]' modules; then
   exit 1
 fi
 
+# The first render of a template runs before its Variables are fetched, and
+# nomadVar gives nothing then: a sprig_fail in its else branch stops every
+# start of the task (redis 0.4.2 with a password never started). The
+# template waits for a missing Variable by itself.
+if grep -rnE --include='*.hcl' 'nomadVar.*sprig_fail' modules; then
+  echo "a template fails in the else branch of nomadVar: it would fail on the first render" >&2
+  exit 1
+fi
+
 for dir in modules/*/ modules/lib/*/; do
   [ -f "$dir/metadata.hcl" ] || continue
   "$rigger" module validate "$dir"
