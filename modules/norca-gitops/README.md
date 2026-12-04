@@ -1,0 +1,216 @@
+<!--
+SPDX-FileCopyrightText: 2026 Norca contributors
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# norca-gitops
+
+The GitOps operator of Norca, `norca-gitops` of
+[norca-deployer](https://github.com/bacanoo-io/norca-deployer), as one
+release. It is the controller of the `gitops.norca.io/Binding` objects: a
+Binding names a Git repository (or a published stack of a registry) and
+the secrets of its credentials and tokens, and the operator keeps the
+cluster as the source says: it follows the branch, plans and applies the
+stacks, heals drift, tests, rolls back and notifies, as the GitOps daemon of
+norca-deployer does outside the cluster.
+
+| File | Resource |
+| --- | --- |
+| `binding.kind.hcl` | The `gitops.norca.io/Binding` object kind (`binding_kind_enabled`) |
+| `gitops.acl.hcl` | ACL policy bound to the job (`job_acl`), see [What the operator may do](#what-the-operator-may-do) |
+| `gitops.norca.hcl` | The job: one instance, or several on different nodes with leader election (`count`, `leader_election`), never on a node the node scaling operator created; the port `http` and the service `norca-gitops` |
+
+## Before
+
+- The namespace of the operator: the namespace of the release,
+  `norca-system` for the operator modules of this registry, an operations
+  namespace they share. The module expects it and does not create it; create
+  it once: `norca namespace apply -description "Norca operators" norca-system`.
+  Workbook Bindings (`spec.workbook`) are accepted in `workbook_namespace`
+  only, `norca-system` by default.
+- The binary on the nodes (`/usr/local/bin/norca-gitops`, built in a
+  norca-deployer checkout with `go build -o norca-gitops ./cmd/norca-gitops`),
+  or an image (`driver = "docker"`).
+- Nodes without the raw_exec driver: the job keeps off nodes with it unless
+  `allow_raw_exec_nodes = true`, and its default driver is `exec`; see
+  [operator modules](../../README.md#operator-modules) (review finding JOG-19).
+- One operator serves **one region**: the region of the agent it runs on. A
+  Binding's `spec.region` is empty or that region.
+
+## What the operator may do
+
+**The operator itself only reads.** Its API client refuses every request that
+is not a GET. The runs, the applies, the status Variable and the marker of
+the image updates all go with **the tokens in the Binding's own secrets**
+(`tokens`), never with the identity of the operator's job: a Binding without
+a token is `Degraded` ("no token for stack ..."), and what a Binding may
+change is what its token may.
+
+The policy bound to the job grants:
+
+| Where | Capabilities |
+| --- | --- |
+| Objects `gitops.norca.io/Binding` of the served namespaces | `read`, `write-status`, `write-events`, `manage-finalizers` |
+| Secrets `gitops/*` of the served namespaces | `read-secret`, **on the path rule only**, never for a whole namespace |
+| Objects `rigger.norca.io/Release` | `read` (the drift of a stack's releases) |
+| Variables `gitops/*` | `read` (the status and the pending image updates of a Binding) |
+| The lease Variable `controller-lease/norca-gitops*` in `lease_namespace` | `list`, `read`, `write` (with leader election) |
+| `agent`, `node` | `read` (the region of the local agent) |
+| Namespaces | `list-jobs`, the narrowest capability that lets the metadata of a namespace be read |
+
+With `namespace = "*"` (the default) the Bindings are served in every
+namespace. The lease namespace then has a block of its own that repeats the
+rules of the Bindings: a block of a namespace by name takes the place of the
+`*` block for that namespace. With `namespace = "team-a"` only that
+namespace has the Binding rules, and `lease_namespace` only the lease.
+
+## A Binding
+
+```hcl
+kind      = "gitops.norca.io/Binding"
+name      = "shop"
+namespace = "team-a"
+
+spec {
+  repository {
+    url         = "https://git.example.com/team-a/shop.git"
+    branch      = "main"
+    subpath     = "stack"
+    auth_secret = "gitops/shop/repo"
+  }
+
+  tokens {
+    default = "gitops/shop/token"
+  }
+
+  values_secret = "gitops/shop/values"
+  key_secret    = "gitops/shop/key"
+
+  webhook {
+    secret = "gitops/shop/webhook"
+    events = ["push"]
+  }
+
+  notifications = [
+    { name = "chat", url_secret = "gitops/shared/chat", format = "slack" },
+  ]
+}
+```
+
+A Binding has exactly one source: `repository` or `published`. The kind's
+schema and rules, and the operator, refuse a secret that is not below
+`gitops/<name of the Binding>/` or `gitops/shared/` of the Binding's own
+namespace (no `.` or `..` segment).
+
+### The secrets
+
+The operator reads each secret at every run and keeps none of them, so a
+rotated or revoked secret counts from the next run on. The items it reads:
+
+| Secret of the Binding | Items |
+| --- | --- |
+| `tokens.default`, `tokens.plan`, `tokens.scoped[].secret` | `token`: a Norca token. The runs apply with it; the token of `plan` plans and reads (workbook bindings). |
+| `repository.auth_secret` | `token` (an HTTP token of the repository) **or** `ssh_private_key`, and **`allowed_urls`** |
+| `notifications[].url_secret` | `url` and **`allowed_urls`** |
+| `webhook.secret` | `key`: the key of the signatures of the forge's webhook |
+| `key_secret` | `key`: the master key of the `!enc:` values |
+| `values_secret` | every item is a value of the variables of the Binding (a name in `values` too is refused) |
+
+**`allowed_urls`** is an item of a repository or notification secret: URL
+prefixes, one per line. A credential goes only to a URL with one of them as
+its prefix (same scheme and host, the path equal or below at a segment
+boundary): `https://git.example.com/team-a` takes
+`https://git.example.com/team-a/shop.git`, not
+`https://git.example.com/team-a-evil`. **A secret without it is not used.**
+
+```shell
+norca secret put -namespace team-a gitops/shop/repo \
+  token=... allowed_urls=https://git.example.com/team-a
+norca secret put -namespace team-a gitops/shop/token token=...
+norca secret put -namespace team-a gitops/shop/webhook key=...
+norca secret put -namespace team-a gitops/shared/chat \
+  url=https://chat.example.com/hooks/... allowed_urls=https://chat.example.com/hooks
+```
+
+The workbook value forms `@file` and `!env:` are refused by the operator
+("not available in the operator; use !enc: or values_secret"): it has
+neither files nor an environment of the Binding to read.
+
+## Endpoints
+
+The job has the port `http` (dynamic, or `port` for a static one) and the
+service `norca-gitops`; the operator listens there (`-listen`):
+
+| Path | Meaning |
+| --- | --- |
+| `POST /webhook`, `POST /v1/gitops/webhook` | The webhook of the forges (signed with the `key` of `webhook.secret`); only the leader takes it |
+| `GET /healthz` | Alive |
+| `GET /healthz/leader` | Passes the leader only: **the check of the service**, so a route that follows the healthy instances of the service reaches the leader |
+| `GET /metrics` | The series of the operator |
+
+## Variables
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `namespace` | `*` | Namespace of the Bindings (`-namespace`), or every namespace. The policy grants this namespace only. |
+| `workbook_namespace` | `norca-system` | The only namespace whose Bindings may be workbook bindings (`-workbook-namespace`). |
+| `workers` | `2` | Bindings reconciled at once. |
+| `resync` | `10m` | Time between two full looks at every Binding. |
+| `count` | `1` | Instances of the operator, 1 to 5. More than one run on different nodes, with leader election. |
+| `leader_election` | `false` | Run with leader election; always on with more than one instance. |
+| `lease_namespace` | `norca-system` | Namespace of the lease Variable (`-lease-namespace`). |
+| `port` | `0` | Static port of the endpoints; 0 is a dynamic port. |
+
+See [Variables](variables.hcl) for the job settings.
+
+## Several instances
+
+By default the operator is **one instance without leader election**. With
+`count = 2` (or more, up to 5) the instances run on different nodes with
+`-leader-election`: they share the lease, the Variable
+`controller-lease/norca-gitops` in `lease_namespace`, and only the instance
+that holds it runs the Bindings. A standby takes the lease over when the
+leader stops renewing it. `examples/several-instances.vars.hcl` is this way.
+The lease is a Variable the operator writes, not a resource of the release:
+uninstalling the release leaves it
+(`norca var purge -namespace norca-system controller-lease/norca-gitops`).
+
+## The schema of the kind
+
+The schema of `binding.kind.hcl` is **copied** from
+`internal/operator/kind/binding.schema.json` of norca-deployer, commit
+`f4d6c6f` of its branch `feat/gitops-operator` (a module can't reference
+another repository); the rules and columns are those of `binding.kind.hcl`
+there. When the schema changes in norca-deployer, copy it again and raise the
+version of the module.
+
+## Install
+
+From the global registry, synced once in the region:
+
+```shell
+norca namespace apply -description "Norca operators" norca-system   # once
+norca rigger registry sync global
+norca operator api -namespace norca-system -X PUT /v1/rigger/install <<'EOF'
+{"Release": "norca-gitops", "Registry": "global", "Module": "norca/norca-gitops", "Version": "~> 0.1"}
+EOF
+norca rigger release status norca-gitops -namespace norca-system
+```
+
+From a checkout of this registry:
+
+```shell
+norca rigger install <checkout>/modules/norca-gitops -name norca-gitops -namespace norca-system
+```
+
+Example values are in [`examples/`](examples): `lab`, `docker` (the operator
+in a container for one namespace, the kind left to another release) and
+`several-instances`.
+
+## Outputs
+
+Outputs: `job` and `notes`. The kind `gitops.norca.io/Binding` is the
+resource `binding`, the ACL policy `gitops`; `binding_kind_enabled` and
+`acl_policy_enabled` leave them out. `driver = "raw_exec"` without
+`allow_raw_exec_nodes = true` is refused by the rule `raw_exec`. The job ID
+is `job_name`; the namespace and the region are the release's.

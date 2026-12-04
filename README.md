@@ -35,6 +35,7 @@ in the documentation for an overview of every module.
 | [nodescaler-operator](modules/nodescaler-operator/README.md) | 0.11.1 | The node scaling operator: its ACL policy and job, and optionally the join endpoint of new nodes |
 | [norca-acme](modules/norca-acme/README.md) | 0.3.1 | The ACME operator: certificate issuers that sign through an ACME certificate authority such as Let's Encrypt |
 | [norca-dns](modules/norca-dns/README.md) | 0.3.1 | The DNS records operator: the `norca.io/DNSRecord` kind and the controller that keeps the record sets |
+| [norca-gitops](modules/norca-gitops/README.md) | 0.1.0 | The GitOps operator: the `gitops.norca.io/Binding` kind and the controller that follows Git repositories and published stacks |
 | [norca-provider](modules/norca-provider/README.md) | 0.5.1 | The provider application: node providers, load balancer classes and DNS zones of its configuration |
 | [openobserve](modules/openobserve/README.md) | 0.2.2 | OpenObserve (AGPL-3.0, referenced, never shipped) as the observability backend: a single node or a cluster |
 | [otel-collector](modules/otel-collector/README.md) | 0.2.0 | The OpenTelemetry Collector on every node: host, agent and service metrics (scraped or pushed over OTLP), OTLP, export to OpenObserve |
@@ -123,8 +124,8 @@ use the modules of this registry.
 
 ## Operator modules
 
-loadbalancer-operator, nodescaler-operator, norca-acme, norca-dns and
-norca-provider run their jobs with ACL policies bound to them. Their jobs,
+loadbalancer-operator, nodescaler-operator, norca-acme, norca-dns,
+norca-gitops and norca-provider run their jobs with ACL policies bound to them. Their jobs,
 the ACL policies bound to them and, by default, their token Variables and
 secrets are in the namespace of the release, so install them with
 `-namespace norca-system`. The modules expect the namespace and don't create
