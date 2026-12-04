@@ -48,6 +48,14 @@ job "gitops" {
       }
     }
 
+    # The leader-only check below is for routing, not for the health of an
+    # allocation: every standby fails it by design (503), so waiting for
+    # checks would never see the deployment healthy and an install or a
+    # rolling update with count > 1 would stall. The task state decides.
+    update {
+      health_check = "task_states"
+    }
+
     network {
       # The endpoints of the operator: the webhook of the forges, the
       # health checks and the metrics.

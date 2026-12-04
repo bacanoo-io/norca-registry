@@ -145,7 +145,7 @@ variable "namespace" {
 }
 
 variable "workbook_namespace" {
-  description = "The only namespace whose Bindings may be workbook bindings (-workbook-namespace): a workbook binding writes into many namespaces."
+  description = "The only namespace whose Bindings may be workbook bindings (-workbook-namespace): a workbook binding writes into many namespaces. With a single served namespace (namespace), workbook Bindings are served only when this is that namespace too."
   type        = string
   default     = "norca-system"
 

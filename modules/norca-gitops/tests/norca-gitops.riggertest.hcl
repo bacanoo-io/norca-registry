@@ -53,6 +53,11 @@ test "one instance runs without leader election by default" {
   }
 
   assert {
+    condition     = resource.job.gitops.group.gitops.update.health_check == "task_states"
+    error_message = "a standby fails the leader check: the health of an allocation is its task state"
+  }
+
+  assert {
     condition     = resource.job.gitops.group.gitops.service.check.path == "/healthz/leader"
     error_message = "the check of the service passes the leader only"
   }
@@ -78,11 +83,6 @@ test "one instance runs without leader election by default" {
         }
         secret "gitops/*" {
           capabilities = ["read-secret"]
-        }
-        variables {
-          path "gitops/*" {
-            capabilities = ["read"]
-          }
         }
       }
       agent {
@@ -137,11 +137,6 @@ test "several instances run on different nodes with leader election" {
         secret "gitops/*" {
           capabilities = ["read-secret"]
         }
-        variables {
-          path "gitops/*" {
-            capabilities = ["read"]
-          }
-        }
       }
       namespace "norca-system" {
         capabilities = ["list-jobs"]
@@ -155,9 +150,6 @@ test "several instances run on different nodes with leader election" {
           capabilities = ["read-secret"]
         }
         variables {
-          path "gitops/*" {
-            capabilities = ["read"]
-          }
           path "controller-lease/norca-gitops*" {
             capabilities = ["list", "read", "write"]
           }
@@ -208,11 +200,6 @@ test "one namespace is served: the lease block has the lease only" {
         }
         secret "gitops/*" {
           capabilities = ["read-secret"]
-        }
-        variables {
-          path "gitops/*" {
-            capabilities = ["read"]
-          }
         }
       }
       namespace "norca-system" {

@@ -53,16 +53,27 @@ The policy bound to the job grants:
 | Objects `gitops.norca.io/Binding` of the served namespaces | `read`, `write-status`, `write-events`, `manage-finalizers` |
 | Secrets `gitops/*` of the served namespaces | `read-secret`, **on the path rule only**, never for a whole namespace |
 | Objects `rigger.norca.io/Release` | `read` (the drift of a stack's releases) |
-| Variables `gitops/*` | `read` (the status and the pending image updates of a Binding) |
 | The lease Variable `controller-lease/norca-gitops*` in `lease_namespace` | `list`, `read`, `write` (with leader election) |
 | `agent`, `node` | `read` (the region of the local agent) |
-| Namespaces | `list-jobs`, the narrowest capability that lets the metadata of a namespace be read |
+| Namespaces | `list-jobs`, the narrowest capability: a named namespace block needs one of its own so that the namespace stays allowed and, in the lease namespace, the lease Variable is reachable |
 
 With `namespace = "*"` (the default) the Bindings are served in every
 namespace. The lease namespace then has a block of its own that repeats the
 rules of the Bindings: a block of a namespace by name takes the place of the
 `*` block for that namespace. With `namespace = "team-a"` only that
-namespace has the Binding rules, and `lease_namespace` only the lease.
+namespace has the Binding rules, and `lease_namespace` only the lease. In
+that case:
+
+- the drift checks see only the releases readable in the served namespace
+  (Release `read` is granted there only, and the operator lists releases
+  with `namespace=*`);
+- workbook Bindings are served only when `workbook_namespace` equals
+  `namespace`: set it too (`examples/docker.vars.hcl` does), or the
+  workbook namespace names a namespace the operator does not serve.
+
+The operator reads no Variable except the lease: the status of a Binding is
+in its object, and the marker of the image updates is read with the token
+of the Binding.
 
 ## A Binding
 
@@ -139,7 +150,14 @@ neither files nor an environment of the Binding to read.
 ## Endpoints
 
 The job has the port `http` (dynamic, or `port` for a static one) and the
-service `norca-gitops`; the operator listens there (`-listen`):
+service `norca-gitops`; the operator listens there (`-listen`). The
+webhook URL names the Binding as `<namespace>.<name>`:
+`http://<address of the service>/webhook?binding=team-a.shop`.
+
+The check `/healthz/leader` is for routing only: the standbys fail it by
+design, so the group uses `update { health_check = "task_states" }` and an
+install or a rolling update with several instances does not wait for them.
+
 
 | Path | Meaning |
 | --- | --- |

@@ -17,9 +17,10 @@ policy "gitops" {
   rules {
     # The Bindings are namespaced: the operator reads them in the namespace
     # it serves, writes their status and events, and keeps its finalizer on
-    # them. Any capability lets the metadata of the namespace be read, and
-    # a block of a namespace by name takes the place of the "*" block for
-    # it; list-jobs is the narrowest.
+    # them. A block of a namespace by name takes the place of the "*" block
+    # for it and needs a capability of its own, so that the namespace stays
+    # allowed and its Variables (the lease) are reachable; list-jobs is the
+    # narrowest.
     dynamic "namespace" {
       for_each = local.policy_namespaces
       labels   = [namespace.value.namespace]
@@ -58,27 +59,18 @@ policy "gitops" {
           }
         }
 
-        # The Variables the status and the image updates of a Binding are
-        # kept in (read here, written with the tokens of the Binding), and
-        # the lease of the leader election: every instance reads it, writes
+        # The lease of the leader election: every instance reads it, writes
         # it with check-and-set to take, renew and release the lead, and
-        # lists the Variables of its prefix. Never deleted.
+        # lists the Variables of its prefix. Never deleted. The operator
+        # reads no other Variable: the status of a Binding is in its object,
+        # and the marker of the image updates is read with the Binding's token.
         dynamic "variables" {
-          for_each = namespace.value.bindings || namespace.value.lease ? [1] : []
+          for_each = namespace.value.lease ? [1] : []
 
           content {
             dynamic "path" {
-              for_each = namespace.value.bindings ? [1] : []
-              labels   = ["gitops/*"]
-
-              content {
-                capabilities = ["read"]
-              }
-            }
-
-            dynamic "path" {
-              for_each = namespace.value.lease ? [1] : []
-              labels   = ["${local.lease_path}*"]
+              for_each = ["${local.lease_path}*"]
+              labels   = [path.value]
 
               content {
                 capabilities = ["list", "read", "write"]
