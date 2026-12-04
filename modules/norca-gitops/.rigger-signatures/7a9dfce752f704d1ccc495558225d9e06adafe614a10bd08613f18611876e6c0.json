@@ -1,0 +1,4 @@
+{
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/norca-gitops\"},\"image\":{\"docker-manifest-digest\":\"sha256:3c8f994fcbc0eb10bfeaf979b30f9422e1fb71f338f246cdab1c3c251dab3dc3\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"norca-gitops\",\"rigger.version\":\"0.1.0\"}}",
+  "signature": "MEQCIB8QcPaqAlHUQv6NoAcFNSRZoC40gynYYd4Hr+hGyQqGAiAjPkLelZ51vhgAxSBV1/6wrk3h7zAP6dxThuIwUL1Ccw=="
+}
