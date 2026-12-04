@@ -30,7 +30,10 @@ norca-deployer does outside the cluster.
   only, `norca-system` by default.
 - The binary on the nodes (`/usr/local/bin/norca-gitops`, built in a
   norca-deployer checkout with `go build -o norca-gitops ./cmd/norca-gitops`),
-  or an image (`driver = "docker"`).
+  or an image (`driver = "docker"`). The build needs
+  [bacanoo-io/norca](https://github.com/bacanoo-io/norca) checked out
+  beside the deployer (`../norca`): `go.mod` takes the Norca API client and
+  the controller SDK from there.
 - Nodes without the raw_exec driver: the job keeps off nodes with it unless
   `allow_raw_exec_nodes = true`, and its default driver is `exec`; see
   [operator modules](../../README.md#operator-modules) (review finding JOG-19).
@@ -39,12 +42,16 @@ norca-deployer does outside the cluster.
 
 ## What the operator may do
 
-**The operator itself only reads.** Its API client refuses every request that
-is not a GET. The runs, the applies, the status Variable and the marker of
-the image updates all go with **the tokens in the Binding's own secrets**
-(`tokens`), never with the identity of the operator's job: a Binding without
-a token is `Degraded` ("no token for stack ..."), and what a Binding may
-change is what its token may.
+**The operator itself never applies.** With the identity of its job it
+writes only the status, the events and the finalizers of the Binding
+objects (`write-status`, `write-events`, `manage-finalizers`) and the lease;
+the API client it reads the cluster with refuses every request that is not
+a GET.
+Everything else that changes the cluster (the plans, the applies, the heals,
+the marker of the image updates) goes with **the tokens in the Binding's own
+secrets** (`tokens`): a stack Binding without a token is `Degraded` ("no
+token for stack ..."), and what a Binding may change is what its token may.
+There is no status Variable: the status of a Binding is in its object.
 
 The policy bound to the job grants:
 
@@ -181,6 +188,7 @@ install or a rolling update with several instances does not wait for them.
 | `count` | `1` | Instances of the operator, 1 to 5. More than one run on different nodes, with leader election. |
 | `leader_election` | `false` | Run with leader election; always on with more than one instance. |
 | `lease_namespace` | `norca-system` | Namespace of the lease Variable (`-lease-namespace`). |
+| `allow_file_urls` | `false` | Take Bindings whose repository is a `file://` URL or a local path (`-allow-file-urls`). Off, such a Binding is `Degraded`: with it, every author of a Binding may read the Git repositories on the operator's node (all of the node with `raw_exec`). A lab only. |
 | `port` | `0` | Static port of the endpoints; 0 is a dynamic port. |
 
 See [Variables](variables.hcl) for the job settings.

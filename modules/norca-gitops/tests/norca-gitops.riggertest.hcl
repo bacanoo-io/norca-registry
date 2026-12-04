@@ -27,6 +27,26 @@ test "raw_exec without allow_raw_exec_nodes is refused" {
   expect_error = "driver = \"raw_exec\" needs allow_raw_exec_nodes = true"
 }
 
+# A repository on the operator's node is read only when the module says so.
+
+test "file:// repositories are refused by default" {
+  assert {
+    condition     = !contains(resource.job.gitops.group.gitops.task.gitops.config.args, "-allow-file-urls")
+    error_message = "the operator gets no -allow-file-urls by default"
+  }
+}
+
+test "allow_file_urls passes -allow-file-urls" {
+  values = {
+    allow_file_urls = true
+  }
+
+  assert {
+    condition     = contains(resource.job.gitops.group.gitops.task.gitops.config.args, "-allow-file-urls")
+    error_message = "the operator gets -allow-file-urls"
+  }
+}
+
 test "a docker task needs an image" {
   values = {
     driver = "docker"

@@ -44,5 +44,6 @@ locals {
       "-listen", ":${runtime_env("NORCA_PORT_http")}",
       "-log-level", var.log_level,
     ],
+    var.allow_file_urls ? ["-allow-file-urls"] : [],
   )
 }

@@ -74,7 +74,7 @@ variable "allow_raw_exec_nodes" {
 }
 
 variable "binary" {
-  description = "Path of the norca-gitops binary on the nodes (raw_exec, exec). Build it in a norca-deployer checkout with: go build -o norca-gitops ./cmd/norca-gitops"
+  description = "Path of the norca-gitops binary on the nodes (raw_exec, exec). Build it in a norca-deployer checkout with bacanoo-io/norca checked out beside it (../norca, where go.mod takes the Norca API and controller SDK from), with: go build -o norca-gitops ./cmd/norca-gitops"
   type        = string
   default     = "/usr/local/bin/norca-gitops"
 }
@@ -184,6 +184,12 @@ variable "lease_namespace" {
   validation {
     pattern = "^[a-zA-Z0-9-]{1,128}$"
   }
+}
+
+variable "allow_file_urls" {
+  description = "Take Bindings whose repository is a file:// URL or a local path (-allow-file-urls): a Git repository on the operator's node, which every author of a Binding may then read (all of the node with driver = raw_exec). Off by default: such a Binding is Degraded. Turn it on only where every repository on the nodes may be read by the authors of Bindings (a lab)."
+  type        = bool
+  default     = false
 }
 
 # ---------------------------------------------------------------------------
