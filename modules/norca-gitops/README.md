@@ -132,11 +132,15 @@ prefixes, one per line. A credential goes only to a URL with one of them as
 its prefix (same scheme and host, the path equal or below at a segment
 boundary): `https://git.example.com/team-a` takes
 `https://git.example.com/team-a/shop.git`, not
-`https://git.example.com/team-a-evil`. **A secret without it is not used.**
+`https://git.example.com/team-a-evil`. **A secret without it is not used.** An HTTP `token` is also sent to the API
+of the forge (for Forgejo and Gitea `<base>/api/v1/repos/<owner>/<repo>`, for
+github.com `https://api.github.com/...`), so the API URL needs a prefix too,
+as in the example below; a secret with an `ssh_private_key` needs only the
+prefix of the repository URL.
 
 ```shell
 norca secret put -namespace team-a gitops/shop/repo \
-  token=... allowed_urls=https://git.example.com/team-a
+  token=... allowed_urls=$'https://git.example.com/team-a\nhttps://git.example.com/api/v1/repos/team-a'
 norca secret put -namespace team-a gitops/shop/token token=...
 norca secret put -namespace team-a gitops/shop/webhook key=...
 norca secret put -namespace team-a gitops/shared/chat \
