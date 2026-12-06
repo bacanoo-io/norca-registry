@@ -1,4 +1,4 @@
 {
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/redis\"},\"image\":{\"docker-manifest-digest\":\"sha256:1184e9728a5f36875c1df396d3047b2e6ee95f2f4d0953800e55ec6bf30bf034\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"redis\",\"rigger.version\":\"0.4.3\"}}",
-  "signature": "MEUCIQDzTyEPUv9JJ/Wmu7WBIy9U1AEbXlRmQ9AdgmUaUXCktQIgRWZltTLxfGGc5vWHCZa+O/4jNLGXloQm62HdECmePBY="
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/redis\"},\"image\":{\"docker-manifest-digest\":\"sha256:938b655c4ea51d31740290348fd1ec32edb7c7efe04cce52fd5065e5574cee01\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"redis\",\"rigger.version\":\"0.5.0\"}}",
+  "signature": "MEUCIAV72Zgz0gZ/O/kV6fvmEYAyt0qkUhaHFPi8Pd1ghNIRAiEAzdwunCRoe1PrYVdOGlyuBqLU/sU38StUFt1nrGw1ul8="
 }
