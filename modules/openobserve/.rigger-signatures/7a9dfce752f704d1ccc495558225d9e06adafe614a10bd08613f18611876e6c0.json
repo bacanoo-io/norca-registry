@@ -1,4 +1,4 @@
 {
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/openobserve\"},\"image\":{\"docker-manifest-digest\":\"sha256:a5c698a8633b490047cf0963e1867536a81b18b29def853dfe4468dfc21f6873\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"openobserve\",\"rigger.version\":\"0.2.2\"}}",
-  "signature": "MEYCIQDFXzn9BBdlNdFlKaCAYKdt8CxRnla3Pnvf5AV4d2FbkQIhAPXUEPdLiE+qv31mO6Rqc5jv0DpbMUVdj9y/uLwhFal6"
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/openobserve\"},\"image\":{\"docker-manifest-digest\":\"sha256:ea2d6d3cbf2dcc4459a9e6fb55eea538bdbb877349d116732b93d87b867f4a95\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"openobserve\",\"rigger.version\":\"0.3.0\"}}",
+  "signature": "MEUCIQDUQUz/A7r+XLEdHIG1JtIrNUTdRxWLZUC8OPJzH/6+ngIgbNQxrR47eAO59knjQKXRF0Lo/gVE3hKtxZU3QtLu7Xk="
 }
