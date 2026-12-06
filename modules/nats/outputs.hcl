@@ -53,3 +53,8 @@ output "notes" {
   ))
   description = "The services, and the secrets and Variable the servers wait for."
 }
+
+output "service_ref" {
+  value       = service_ref(local.job, { min = local.clustered ? floor(var.count / 2) + 1 : 1 })
+  description = "A reference to the client service for the variable of the type service_ref of another module; with several servers it waits for a majority of them."
+}

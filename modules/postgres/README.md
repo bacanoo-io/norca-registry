@@ -243,7 +243,7 @@ The setup task waits with `pg_isready` before it connects.
 
 ## Outputs
 
-Outputs: `service`, `databases` and `notes`. The dump is the job `dump` (`dump_enabled`); the checks of the values are rules. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
+Outputs: `service`, `service_ref` (a `service_ref()` of the server), `databases` and `notes`. The dump is the job `dump` (`dump_enabled`); the checks of the values are rules. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
 
 ## History
 
@@ -253,3 +253,5 @@ demonstration module of the language, now `postgres-demo`. Version 0.4.1
 changes no resource: this README, the comments of the examples and the
 descriptions of the variables name Rigger's commands and modules instead of
 packs.
+
+Version 0.5.0 adds the output `service_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.

@@ -12,3 +12,8 @@ output "auth_variable" {
   value       = var.auth_enabled ? local.auth_path : null
   description = "Path of the Variable with the user and the password; null without authentication."
 }
+
+output "service_ref" {
+  value       = service_ref(var.job_name)
+  description = "A reference to the server for the variable of the type service_ref of another module."
+}

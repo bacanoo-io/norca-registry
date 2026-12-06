@@ -452,7 +452,7 @@ Example values are in [`examples/`](examples).
 
 ## Outputs
 
-Outputs: `service`, `client_port`, `accounts`, `jetstream_domain` and `notes`. The configuration of the server is built line by line (`locals.hcl`); the checks of the values are rules. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
+Outputs: `service`, `service_ref` (a `service_ref()` of the clients, `min` a majority of the servers), `client_port`, `accounts`, `jetstream_domain` and `notes`. The configuration of the server is built line by line (`locals.hcl`); the checks of the values are rules. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
 
 ## History
 
@@ -461,3 +461,5 @@ package manager. It is version 2.0.0 because the tag nats/v1.0.0 is the
 demonstration module of the language, now `nats-demo`. Version 2.0.1 changes
 no resource: this README, the comments of the examples and the descriptions
 of the variables name Rigger's commands and modules instead of packs.
+
+Version 2.1.0 adds the output `service_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.

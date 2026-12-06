@@ -38,3 +38,8 @@ output "notes" {
   EOT
   description = "How to use the store."
 }
+
+output "service_ref" {
+  value       = service_ref(local.job)
+  description = "A reference to the S3 API for the variable of the type service_ref of another module."
+}

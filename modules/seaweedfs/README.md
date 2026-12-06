@@ -78,7 +78,8 @@ checkout of this registry:
 rigger install ./modules/seaweedfs -name seaweedfs -var node=storage-1
 ```
 
-Outputs: `job`, `filer_service` (the `filer_service` of seaweedfs-csi) and
+Outputs: `job`, `filer_service` (the `filer_service` of seaweedfs-csi),
+`filer_ref` and `master_ref` (`service_ref()` of the filer and the master) and
 `notes`. The job ID is `job_name`, or the release's name when empty; the
 namespace and the region are the release's.
 
@@ -87,3 +88,5 @@ namespace and the region are the release's.
 The module was converted from the pack `seaweedfs` 0.1.0 of Norca's earlier
 package manager. Version 0.1.1 changes no resource: this README and the
 descriptions name Rigger's modules instead of packs.
+
+Version 0.2.0 adds the outputs `filer_ref` and `master_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.

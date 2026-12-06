@@ -22,3 +22,13 @@ output "notes" {
   EOT
   description = "How to reach the server."
 }
+
+output "filer_ref" {
+  value       = service_ref("${local.job}-filer")
+  description = "A reference to the filer for the variable of the type service_ref of another module."
+}
+
+output "master_ref" {
+  value       = service_ref("${local.job}-master")
+  description = "A reference to the master for the variable of the type service_ref of another module."
+}

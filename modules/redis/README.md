@@ -35,7 +35,7 @@ module "cache" {
 | job `<job_name>` | always | one Redis server (docker), one service `<job_name>` with `service_tags` and TCP checks |
 | Variable `nomad/jobs/<job_name>` | `auth_enabled` | the items `user` (`default`) and `password`; the password is a secret item of the release |
 
-Outputs: `service` (the name in the catalog), `port` and `auth_variable`
+Outputs: `service` (the name in the catalog), `service_ref` (a `service_ref()` of it), `port` and `auth_variable`
 (the path of the Variable, `null` without authentication).
 
 ## Password
@@ -101,3 +101,5 @@ Version 0.4.3 starts the server with `auth_enabled = true`. In 0.4.2 the
 template of the configuration failed when `nomadVar` gave nothing, which it
 does on the first render, before the Variable is fetched: every start
 ended with "Template failed". Now the template waits for the Variable.
+
+Version 0.5.0 adds the output `service_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.

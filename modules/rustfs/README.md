@@ -215,7 +215,7 @@ keep their jobs unchanged.
 
 ## Outputs
 
-Outputs: `service`, `s3_port` and `notes`. The checks of the values are rules. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
+Outputs: `service`, `service_ref` (a `service_ref()` of the S3 API), `s3_port` and `notes`. The checks of the values are rules. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
 
 ## History
 
@@ -223,3 +223,5 @@ The module was converted from the pack `rustfs` 0.2.0 of Norca's earlier
 package manager. Version 0.2.1 changes no resource: this README, the
 comments of the examples and the descriptions of the variables name Rigger's
 commands and modules instead of packs.
+
+Version 0.3.0 adds the output `service_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.
