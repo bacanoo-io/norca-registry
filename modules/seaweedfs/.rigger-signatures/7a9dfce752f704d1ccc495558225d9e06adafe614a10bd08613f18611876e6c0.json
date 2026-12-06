@@ -1,4 +1,4 @@
 {
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/seaweedfs\"},\"image\":{\"docker-manifest-digest\":\"sha256:46850a346da302d857ef9470ae21f675299564bf342d558f8ccab04b32bf7863\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"seaweedfs\",\"rigger.version\":\"0.1.1\"}}",
-  "signature": "MEUCIE+nhYA9658go8u50YqLKHWpdhJrFmZRtJfgPxQXxyOIAiEA8yQ2DySLIqh3tqiVbLsw4DgozVFqEz3S3c5RHQYvcyc="
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/seaweedfs\"},\"image\":{\"docker-manifest-digest\":\"sha256:b67b44a2ce4f51512e74dde42947506adb5431d5394e41284e8d97d0bcfdc1f3\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"seaweedfs\",\"rigger.version\":\"0.2.0\"}}",
+  "signature": "MEYCIQC0QTKCcbYUr+BmzL0tGtTxk82BXuQoVjwBZTWp9+HWOAIhAPznNfIDPmo3jKbItNNLqSmYsdL/Vv+8ZctuD2Xh2u5s"
 }
