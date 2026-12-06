@@ -1,4 +1,4 @@
 {
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/forgejo\"},\"image\":{\"docker-manifest-digest\":\"sha256:f935ab9a8277be2210920beb90f51ddf7eb2e7a0e1cb0c55a157431671de79ac\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"forgejo\",\"rigger.version\":\"0.2.1\"}}",
-  "signature": "MEQCICW/vFnfsdAmquPwiM+SXHerJVCagiWHdo9CgYPGe73mAiAeN7rGxTtCj59zIevtqvPd+vb9OwkewLdXX66kbQpAhQ=="
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/forgejo\"},\"image\":{\"docker-manifest-digest\":\"sha256:bb6afb14f4dae7e8f307cc9a7441c2971c058cf2ba6588e01db6de3d51c8d665\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"forgejo\",\"rigger.version\":\"0.3.0\"}}",
+  "signature": "MEYCIQDdcT8S3f5FNhOosmnNMzEWqL1vXEK3iT7ctQNxMOYi4QIhAJ9FbsEmfuKfNHg+aQFedTkQWeNCuKbJEVwj8nFQ/0Fl"
 }
