@@ -454,7 +454,7 @@ role has its own HTTP service with the checks: `<job>` for the routers,
 
 ## Outputs
 
-Outputs: `service`, `ingest` and `notes`. The groups (one in single mode, one per node role in cluster mode) are one dynamic group; the bootstrap script is assembled from heredocs (`locals.hcl`); the checks of the values are rules. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
+Outputs: `service`, `service_ref` (a `service_ref()` of it), `ingest` and `notes`. The groups (one in single mode, one per node role in cluster mode) are one dynamic group; the bootstrap script is assembled from heredocs (`locals.hcl`); the checks of the values are rules. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
 
 ## History
 
@@ -463,3 +463,5 @@ earlier package manager; the variable `tls_restart_interval`, which that
 pack ignored, is gone. Version 0.2.2 changes no resource: this README and
 the descriptions of the variables name Rigger's commands and modules instead
 of packs.
+
+Version 0.3.0 adds the output `service_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.

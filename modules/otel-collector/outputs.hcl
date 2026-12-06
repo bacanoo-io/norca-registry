@@ -39,3 +39,13 @@ output "notes" {
   ))
   description = "The sources of the collector and how to check it."
 }
+
+output "otlp_grpc_ref" {
+  value       = var.otlp_enabled ? service_ref("${local.job}-otlp-grpc") : null
+  description = "A reference to the OTLP/gRPC service for the variable of the type service_ref of another module; null without OTLP."
+}
+
+output "otlp_http_ref" {
+  value       = var.otlp_enabled ? service_ref("${local.job}-otlp-http") : null
+  description = "A reference to the OTLP/HTTP service for the variable of the type service_ref of another module; null without OTLP."
+}

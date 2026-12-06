@@ -48,3 +48,8 @@ output "notes" {
   ))
   description = "The secrets to create and how to use the registry."
 }
+
+output "service_ref" {
+  value       = service_ref(local.job)
+  description = "A reference to the HTTP service of Forgejo for the variable of the type service_ref of another module."
+}

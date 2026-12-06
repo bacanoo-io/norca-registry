@@ -325,7 +325,7 @@ readiness check.
 
 ## Outputs
 
-Outputs: `otlp`, `agent_otlp_endpoint` (the agents' `endpoint` in the OTLP mode, null otherwise) and `notes`. The configuration of the collector is built line by line (`locals.hcl`); the checks of the values are rules. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
+Outputs: `otlp`, `otlp_grpc_ref` and `otlp_http_ref` (`service_ref()` of the OTLP services, null without OTLP), `agent_otlp_endpoint` (the agents' `endpoint` in the OTLP mode, null otherwise) and `notes`. The configuration of the collector is built line by line (`locals.hcl`); the checks of the values are rules. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
 
 ## History
 
@@ -340,3 +340,5 @@ receiver for the agent on `127.0.0.1` and no scrape of the agent. The agent's
 Prometheus output is now the block `telemetry { prometheus { enabled = true } }`
 of the agent configuration. Without the new variables the rendered job is the
 one of 0.1.3.
+
+Version 0.3.0 adds the outputs `otlp_grpc_ref` and `otlp_http_ref` (null without OTLP): a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.

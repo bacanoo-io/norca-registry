@@ -60,3 +60,8 @@ output "notes" {
   ))
   description = "How to reach OpenObserve and the secrets it reads."
 }
+
+output "service_ref" {
+  value       = service_ref(local.job)
+  description = "A reference to the UI, the API and OTLP/HTTP (the router in cluster mode) for the variable of the type service_ref of another module."
+}

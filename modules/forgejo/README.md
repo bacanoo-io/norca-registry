@@ -388,7 +388,7 @@ Planned, not built:
 
 ## Outputs
 
-Outputs: `service`, `registry` and `notes`. The dump is the job `dump` (`dump_enabled`); the rule `ssh_port` checks the SSH port. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
+Outputs: `service`, `service_ref` (a `service_ref()` of the HTTP service), `registry` and `notes`. The dump is the job `dump` (`dump_enabled`); the rule `ssh_port` checks the SSH port. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
 
 ## History
 
@@ -396,3 +396,5 @@ The module was converted from the pack `forgejo` 0.2.0 of Norca's earlier
 package manager. Version 0.2.1 changes no resource: this README, the
 comments of the examples and the descriptions of the variables name Rigger's
 commands and modules instead of packs.
+
+Version 0.3.0 adds the output `service_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.

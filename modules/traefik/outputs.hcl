@@ -53,3 +53,8 @@ output "notes" {
   ))
   description = "The entrypoints and how to route a service."
 }
+
+output "service_ref" {
+  value       = service_ref(local.job)
+  description = "A reference to the admin entrypoint for the variable of the type service_ref of another module."
+}

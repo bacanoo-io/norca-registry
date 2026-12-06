@@ -227,7 +227,7 @@ norca rigger release status traefik
 In a stack the module is `source = "norca/traefik"`. From a checkout of this
 registry, with the values of an example, as in [Examples](#examples).
 
-Outputs: `service`, `entrypoints` and `notes`. The checks of the entrypoints and mTLS backends are rules. The configuration files are built from lists of lines. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
+Outputs: `service`, `service_ref` (a `service_ref()` of the admin entrypoint), `entrypoints` and `notes`. The checks of the entrypoints and mTLS backends are rules. The configuration files are built from lists of lines. The job ID is `job_name`, or the release's name when empty; the namespace and the region are the release's.
 
 ## History
 
@@ -238,3 +238,5 @@ commands and modules instead of packs. Version 0.3.2 writes the condition
 of the form for the count as a condition (`show_if = "job_type ==
 \"service\""`): 0.3.1 wrote it in the form of the packs, which the install
 form did not read (Rigger now warns of it). The resources are the same.
+
+Version 0.4.0 adds the output `service_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.
