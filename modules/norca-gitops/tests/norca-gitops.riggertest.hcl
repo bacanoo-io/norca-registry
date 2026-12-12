@@ -111,8 +111,11 @@ test "one instance runs without leader election by default" {
       node {
         policy = "read"
       }
+      federation {
+        policy = "read"
+      }
     EOT
-    error_message = "the policy of one instance: the Bindings, read-secret below gitops/ only, no lease"
+    error_message = "the policy of one instance: the Bindings, read-secret below gitops/ only, the federation read, no lease"
   }
 }
 
@@ -181,6 +184,9 @@ test "several instances run on different nodes with leader election" {
       node {
         policy = "read"
       }
+      federation {
+        policy = "read"
+      }
     EOT
     error_message = "the policy lets the instances read and write the lease, next to the Bindings"
   }
@@ -237,7 +243,7 @@ test "one namespace is served: the lease block has the lease only" {
         policy = "read"
       }
     EOT
-    error_message = "team-a has the rules of the Bindings, norca-system the lease and nothing else"
+    error_message = "team-a has the rules of the Bindings, norca-system the lease and nothing else; no federation read, as the operator does not serve norca-system"
   }
 
   # The operator never reads the secrets of a whole namespace.

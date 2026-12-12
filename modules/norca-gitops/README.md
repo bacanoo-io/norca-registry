@@ -63,6 +63,7 @@ The policy bound to the job grants:
 | Objects `rigger.norca.io/Release` | `read` (the drift of a stack's releases) |
 | The lease Variable `controller-lease/norca-gitops*` in `lease_namespace` | `list`, `read`, `write` (with leader election) |
 | `agent`, `node` | `read` (the region of the local agent) |
+| `federation` | `read`, when `namespace` is `*` or `norca-system`: the events of the pointer of the federation, which poll the Binding `federation` at once (its runs read the pointer and the packages with the Binding's token) |
 | Namespaces | `list-jobs`, the narrowest capability: a named namespace block needs one of its own so that the namespace stays allowed and, in the lease namespace, the lease Variable is reachable |
 
 With `namespace = "*"` (the default) the Bindings are served in every
@@ -230,7 +231,8 @@ Version 0.2.0 takes the `federation` source: the schema has
 `spec.federation`, and the first rule takes exactly one of `repository`,
 `published` and `federation`. Its notification events are those of
 norca-deployer again (`awaiting-approval` and `rejected`, which 0.1.0
-lacked).
+lacked). Its policy reads the federation, so that the operator gets the
+events of the pointer.
 
 ## Install
 
