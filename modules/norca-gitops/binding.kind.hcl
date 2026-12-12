@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The GitOps bindings (internal/operator/kind/binding.kind.hcl and
-# binding.schema.json of norca-deployer, commit 085bbdf of its branch
+# binding.schema.json of norca-deployer, commit fedac27 of its branch
 # feat/federation-f3b; the schema is copied from there, the module can't
 # reference another repository). norca-gitops runs the binding of each
 # object: it follows a Git repository, a published stack or the

@@ -126,9 +126,11 @@ federation of regions: it applies the configuration package of the
 federation. `trusted_keys` are the PEM public keys the package must be
 signed with, and `adopt = true` lets the package take over resources no
 release owns. The operator takes it only as the Binding `federation` of
-`norca-system`, without `values`, `values_secret`, `key_secret` or
-`region`; norca-deployer makes its token, in `gitops/federation/token` (see
-the regional mode in the multi-region documentation of norca-deployer).
+`norca-system`, with `tokens.default` and without `values`, `values_secret`
+or `key_secret`. A federation Binding names no region: the operator fills
+in none for it and refuses one it names. norca-deployer makes its token, in
+`gitops/federation/token` (see the regional mode in the multi-region
+documentation of norca-deployer).
 
 ### The secrets
 
@@ -219,7 +221,7 @@ uninstalling the release leaves it
 
 The schema of `binding.kind.hcl` is **copied** from
 `internal/operator/kind/binding.schema.json` of norca-deployer, commit
-`085bbdf` of its branch `feat/federation-f3b` (a module can't reference
+`fedac27` of its branch `feat/federation-f3b` (a module can't reference
 another repository); the rules and columns are those of `binding.kind.hcl`
 there. When the schema changes in norca-deployer, copy it again and raise the
 version of the module.
