@@ -222,7 +222,7 @@ uninstalling the release leaves it
 
 The schema of `binding.kind.hcl` is **copied** from
 `internal/operator/kind/binding.schema.json` of norca-deployer, commit
-`fedac27` of its branch `feat/federation-f3b` (a module can't reference
+`f78f315` of its branch `feat/federation-f3b` (a module can't reference
 another repository); the rules and columns are those of `binding.kind.hcl`
 there. When the schema changes in norca-deployer, copy it again and raise the
 version of the module.
@@ -232,7 +232,9 @@ Version 0.2.0 takes the `federation` source: the schema has
 `published` and `federation`. Its notification events are those of
 norca-deployer again (`awaiting-approval` and `rejected`, which 0.1.0
 lacked). Its policy reads the federation, so that the operator gets the
-events of the pointer.
+events of the pointer. The spec takes `prune_guarded_request` (set by
+`norca-deployer gitops sync --object norca-system/federation
+--prune-guarded`), and the status `pruneGuardedRequestServed`.
 
 ## Install
 

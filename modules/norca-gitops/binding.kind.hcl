@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The GitOps bindings (internal/operator/kind/binding.kind.hcl and
-# binding.schema.json of norca-deployer, commit fedac27 of its branch
+# binding.schema.json of norca-deployer, commit f78f315 of its branch
 # feat/federation-f3b; the schema is copied from there, the module can't
 # reference another repository). norca-gitops runs the binding of each
 # object: it follows a Git repository, a published stack or the
@@ -376,6 +376,10 @@ kind "binding" {
             type        = "string"
             description = "A new value clears the failures of the binding"
           }
+          prune_guarded_request = {
+            type        = "string"
+            description = "A new value runs a federation binding once with prune-guarded: the servers delete and change what its runs hold"
+          }
         }
       }
       status = {
@@ -419,6 +423,10 @@ kind "binding" {
           resumeRequestServed = {
             type        = "string"
             description = "The value of resume_request the operator acted on"
+          }
+          pruneGuardedRequestServed = {
+            type        = "string"
+            description = "The value of prune_guarded_request the operator acted on"
           }
         }
       }
