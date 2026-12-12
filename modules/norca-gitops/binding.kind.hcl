@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The GitOps bindings (internal/operator/kind/binding.kind.hcl and
-# binding.schema.json of norca-deployer, commit f4d6c6f of its branch
-# feat/gitops-operator; the schema is copied from there, the module can't
+# binding.schema.json of norca-deployer, commit 085bbdf of its branch
+# feat/federation-f3b; the schema is copied from there, the module can't
 # reference another repository). norca-gitops runs the binding of each
-# object: it follows a Git repository or a published stack and applies it
-# with the tokens the object names.
+# object: it follows a Git repository, a published stack or the
+# configuration package of a federation and applies it with the tokens the
+# object names.
 #
 # A Binding names the secrets of its credentials and tokens; they are paths
 # of the secret store in its own namespace, below gitops/<name of the
@@ -32,7 +33,7 @@ kind "binding" {
             type                 = "object"
             required             = ["url"]
             additionalProperties = false
-            description          = "The Git repository of the binding; a binding has a repository or published, one of them"
+            description          = "The Git repository of the binding; a binding has a repository, published or federation, one of them"
             properties = {
               provider = {
                 type        = "string"
@@ -97,6 +98,27 @@ kind "binding" {
               registry = {
                 type        = "string"
                 description = "The registry; default global"
+              }
+            }
+          }
+          federation = {
+            type                 = "object"
+            required             = ["trusted_keys"]
+            additionalProperties = false
+            description          = "The configuration package of the federation as the source; only the Binding federation of norca-system"
+            properties = {
+              trusted_keys = {
+                type     = "array"
+                minItems = 1
+                items = {
+                  type      = "string"
+                  minLength = 1
+                }
+                description = "PEM public keys, one of which must have signed the package"
+              }
+              adopt = {
+                type        = "boolean"
+                description = "Lets the package take over resources of the region that no release owns"
               }
             }
           }
@@ -333,7 +355,7 @@ kind "binding" {
                   type = "array"
                   items = {
                     type = "string"
-                    enum = ["applied", "failed", "degraded", "drifted", "healed", "image-updated", "image-failed"]
+                    enum = ["applied", "failed", "degraded", "drifted", "healed", "image-updated", "image-failed", "awaiting-approval", "rejected"]
                   }
                 }
               }
@@ -404,8 +426,8 @@ kind "binding" {
   })
 
   rule {
-    expression = "has(self.spec.repository) != has(self.spec.published)"
-    message    = "a Binding has exactly one source: repository or published"
+    expression = "[has(self.spec.repository), has(self.spec.published), has(self.spec.federation)].filter(s, s).size() == 1"
+    message    = "a Binding has exactly one source: repository, published or federation"
   }
 
   rule {

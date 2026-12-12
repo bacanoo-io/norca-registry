@@ -8,8 +8,9 @@ SPDX-License-Identifier: MPL-2.0
 The GitOps operator of Norca, `norca-gitops` of
 [norca-deployer](https://github.com/bacanoo-io/norca-deployer), as one
 release. It is the controller of the `gitops.norca.io/Binding` objects: a
-Binding names a Git repository (or a published stack of a registry) and
-the secrets of its credentials and tokens, and the operator keeps the
+Binding names a Git repository (or a published stack of a registry, or the
+configuration package of a federation) and the secrets of its credentials
+and tokens, and the operator keeps the
 cluster as the source says: it follows the branch, plans and applies the
 stacks, heals drift, tests, rolls back and notifies, as the GitOps daemon of
 norca-deployer does outside the cluster.
@@ -115,10 +116,19 @@ spec {
 }
 ```
 
-A Binding has exactly one source: `repository` or `published`. The kind's
-schema and rules, and the operator, refuse a secret that is not below
-`gitops/<name of the Binding>/` or `gitops/shared/` of the Binding's own
-namespace (no `.` or `..` segment).
+A Binding has exactly one source: `repository`, `published` or
+`federation`. The kind's schema and rules, and the operator, refuse a secret
+that is not below `gitops/<name of the Binding>/` or `gitops/shared/` of the
+Binding's own namespace (no `.` or `..` segment).
+
+The `federation` source is the configuration binding of a region in a
+federation of regions: it applies the configuration package of the
+federation. `trusted_keys` are the PEM public keys the package must be
+signed with, and `adopt = true` lets the package take over resources no
+release owns. The operator takes it only as the Binding `federation` of
+`norca-system`, without `values`, `values_secret`, `key_secret` or
+`region`; norca-deployer makes its token, in `gitops/federation/token` (see
+the regional mode in the multi-region documentation of norca-deployer).
 
 ### The secrets
 
@@ -209,10 +219,16 @@ uninstalling the release leaves it
 
 The schema of `binding.kind.hcl` is **copied** from
 `internal/operator/kind/binding.schema.json` of norca-deployer, commit
-`f4d6c6f` of its branch `feat/gitops-operator` (a module can't reference
+`085bbdf` of its branch `feat/federation-f3b` (a module can't reference
 another repository); the rules and columns are those of `binding.kind.hcl`
 there. When the schema changes in norca-deployer, copy it again and raise the
 version of the module.
+
+Version 0.2.0 takes the `federation` source: the schema has
+`spec.federation`, and the first rule takes exactly one of `repository`,
+`published` and `federation`. Its notification events are those of
+norca-deployer again (`awaiting-approval` and `rejected`, which 0.1.0
+lacked).
 
 ## Install
 
@@ -222,7 +238,7 @@ From the global registry, synced once in the region:
 norca namespace apply -description "Norca operators" norca-system   # once
 norca rigger registry sync global
 norca operator api -namespace norca-system -X PUT /v1/rigger/install <<'EOF'
-{"Release": "norca-gitops", "Registry": "global", "Module": "norca/norca-gitops", "Version": "~> 0.1"}
+{"Release": "norca-gitops", "Registry": "global", "Module": "norca/norca-gitops", "Version": "~> 0.2"}
 EOF
 norca rigger release status norca-gitops -namespace norca-system
 ```

@@ -247,6 +247,22 @@ test "one namespace is served: the lease block has the lease only" {
   }
 }
 
+# The kind takes the three sources of the Binding of norca-deployer,
+# exactly one of them: a federation source is the configuration package of
+# the federation, checked against its trusted keys.
+
+test "the kind takes a federation source" {
+  assert {
+    condition     = jsondecode(resource.kind.binding.schema).properties.spec.properties.federation.required == ["trusted_keys"]
+    error_message = "spec.federation requires trusted_keys"
+  }
+
+  assert {
+    condition     = resource.kind.binding.rule[0].expression == "[has(self.spec.repository), has(self.spec.published), has(self.spec.federation)].filter(s, s).size() == 1"
+    error_message = "the first rule takes exactly one of repository, published and federation"
+  }
+}
+
 test "a static port is the port of the group network" {
   values = {
     port = 8085
