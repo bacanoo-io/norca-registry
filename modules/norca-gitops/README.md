@@ -222,8 +222,7 @@ uninstalling the release leaves it
 
 The schema of `binding.kind.hcl` is **copied** from
 `internal/operator/kind/binding.schema.json` of norca-deployer, commit
-`f78f315` of its branch `feat/federation-f3b` (a module can't reference
-another repository); the rules and columns are those of `binding.kind.hcl`
+`f78f315` (a module can't reference another repository); the rules and columns are those of `binding.kind.hcl`
 there. When the schema changes in norca-deployer, copy it again and raise the
 version of the module.
 
