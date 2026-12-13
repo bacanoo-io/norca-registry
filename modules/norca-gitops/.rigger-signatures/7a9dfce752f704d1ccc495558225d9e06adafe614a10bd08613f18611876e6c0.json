@@ -1,4 +1,4 @@
 {
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/norca-gitops\"},\"image\":{\"docker-manifest-digest\":\"sha256:3c8f994fcbc0eb10bfeaf979b30f9422e1fb71f338f246cdab1c3c251dab3dc3\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"norca-gitops\",\"rigger.version\":\"0.1.0\"}}",
-  "signature": "MEQCIB8QcPaqAlHUQv6NoAcFNSRZoC40gynYYd4Hr+hGyQqGAiAjPkLelZ51vhgAxSBV1/6wrk3h7zAP6dxThuIwUL1Ccw=="
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/norca-gitops\"},\"image\":{\"docker-manifest-digest\":\"sha256:21e3d009ec239b9774aa20ff5c95745db29f4438e1e1daac92321efe6081c4ea\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"norca-gitops\",\"rigger.version\":\"0.2.0\"}}",
+  "signature": "MEQCIH7PiKXY99GITCwJAUc6CANcFK/+551AJWOyeEotPmLuAiBmlmIrISYgjJZYXRFuhR7gbPxCexMIS2/27uogDyzh/g=="
 }
