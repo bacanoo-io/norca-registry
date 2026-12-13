@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The GitOps bindings (internal/operator/kind/binding.kind.hcl and
-# binding.schema.json of norca-deployer, commit f78f315; the schema is
+# binding.schema.json of norca-deployer, commit 32a35ea; the schema is
 # copied from there, the module can't reference another repository).
 # norca-gitops runs the binding of each object: it follows a Git
 # repository, a published stack or the configuration package of a
@@ -393,6 +393,26 @@ kind "binding" {
           lastAppliedCommit = {
             type = "string"
           }
+          lastAppliedDigest = {
+            type        = "string"
+            description = "The whole digest of the package a federation binding applied last"
+          }
+          lastAppliedObject = {
+            type        = "string"
+            description = "The object, <epoch>.<version>-<digest>, of the package a federation binding applied last: the pair it was published and signed as"
+          }
+          lastAppliedLineage = {
+            type        = "string"
+            description = "The lineage of the config of the federation the applied package was published in, which its signed statement names: a package of another lineage is never applied by a run of its own"
+          }
+          older = {
+            type        = "string"
+            description = "Why the last run of a federation binding only planned the package of the pointer: it was published as a pair that is not above the pair of the applied package, or in a config of another lineage"
+          }
+          olderCommit = {
+            type        = "string"
+            description = "The revision of that package: a sync_request made after the status showed it applies it"
+          }
           lastRun = {
             type = "string"
           }
@@ -415,17 +435,53 @@ kind "binding" {
             type        = "string"
             description = "The hash of the spec the binding runs with, without paused, pause_reason and the requests"
           }
+          syncRequestPending = {
+            type        = "string"
+            description = "The value of sync_request no run has ended yet: every run carries it"
+          }
           syncRequestServed = {
             type        = "string"
-            description = "The value of sync_request the operator acted on"
+            description = "The value of sync_request a run ended: it succeeded, or it failed and is not retried"
           }
           resumeRequestServed = {
             type        = "string"
             description = "The value of resume_request the operator acted on"
           }
+          pruneGuardedRequestPending = {
+            type        = "string"
+            description = "The value of prune_guarded_request no run has ended yet: every run carries it"
+          }
           pruneGuardedRequestServed = {
             type        = "string"
-            description = "The value of prune_guarded_request the operator acted on"
+            description = "The value of prune_guarded_request a run ended: it succeeded, or it failed and is not retried"
+          }
+          syncRequestCommit = {
+            type        = "string"
+            description = "The revision of a federation binding the pending sync_request was asked for: a run of another revision ends it without applying for it"
+          }
+          pruneGuardedRequestObject = {
+            type        = "string"
+            description = "The package of a federation binding the pending prune_guarded_request is for, plannedObject when it was taken: a run prunes what is held only when it applies exactly that object"
+          }
+          plannedObject = {
+            type        = "string"
+            description = "The object, <epoch>.<version>-<digest>, of the package held and takesOver are of: the package the last run of a federation binding that planned was for"
+          }
+          syncRequestOlderCommit = {
+            type        = "string"
+            description = "The package the binding does not apply by itself (olderCommit: an older one, or one of another lineage) that the status showed when the pending sync_request was taken: only such a sync applies it"
+          }
+          requestEnded = {
+            type        = "string"
+            description = "Why the last request ended without what it asked for; a new request clears it"
+          }
+          waits = {
+            type        = "integer"
+            description = "The runs in a row that waited for the package of the pointer; no failures of consecutiveFailures"
+          }
+          waitSince = {
+            type        = "string"
+            description = "When the first of those runs ran"
           }
         }
       }

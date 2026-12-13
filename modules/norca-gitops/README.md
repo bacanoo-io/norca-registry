@@ -222,7 +222,7 @@ uninstalling the release leaves it
 
 The schema of `binding.kind.hcl` is **copied** from
 `internal/operator/kind/binding.schema.json` of norca-deployer, commit
-`f78f315` (a module can't reference another repository); the rules and columns are those of `binding.kind.hcl`
+`32a35ea` (a module can't reference another repository); the rules and columns are those of `binding.kind.hcl`
 there. When the schema changes in norca-deployer, copy it again and raise the
 version of the module.
 
@@ -233,7 +233,18 @@ norca-deployer again (`awaiting-approval` and `rejected`, which 0.1.0
 lacked). Its policy reads the federation, so that the operator gets the
 events of the pointer. The spec takes `prune_guarded_request` (set by
 `norca-deployer gitops sync --object norca-system/federation
---prune-guarded`), and the status `pruneGuardedRequestServed`.
+--prune-guarded`). The status names what the operator writes of a
+federation Binding: the requests no run has ended yet and the ones a run
+ended (`syncRequestPending`, `syncRequestServed`,
+`pruneGuardedRequestPending`, `pruneGuardedRequestServed`) with what they
+were asked for (`syncRequestCommit`, `syncRequestOlderCommit`,
+`pruneGuardedRequestObject`) and why one ended without it (`requestEnded`);
+the applied package (`lastAppliedDigest`, `lastAppliedObject`, and
+`lastAppliedLineage`, the lineage of the config of the federation it was
+published in); `older` and `olderCommit` for a package the binding only
+planned because it is older than the applied one or of another lineage;
+`plannedObject`; and `waits` and `waitSince` for the runs that waited for a
+package.
 
 ## Install
 
