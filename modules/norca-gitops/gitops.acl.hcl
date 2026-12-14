@@ -7,7 +7,7 @@
 # GET: the runs, the applies and the marker of the image updates go with the
 # tokens of the secrets a Binding names, never with the identity of the job.
 # So the policy has no write on jobs, releases, variables or secrets, and
-# read-secret only below gitops/; of the federation it only reads.
+# read-secret only below gitops/.
 policy "gitops" {
   enabled = var.acl_policy_enabled
 
@@ -88,19 +88,6 @@ policy "gitops" {
 
     node {
       policy = "read"
-    }
-
-    # The events of the pointer of the federation (the topic Federation),
-    # which make the operator poll the Binding federation of norca-system at
-    # once. Only an operator that serves norca-system watches them. Its runs
-    # read the pointer and the packages with the Binding's token, not with
-    # this identity.
-    dynamic "federation" {
-      for_each = var.namespace == "*" || var.namespace == "norca-system" ? [1] : []
-
-      content {
-        policy = "read"
-      }
     }
   }
 

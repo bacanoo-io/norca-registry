@@ -8,9 +8,8 @@ SPDX-License-Identifier: MPL-2.0
 The GitOps operator of Norca, `norca-gitops` of
 [norca-deployer](https://github.com/bacanoo-io/norca-deployer), as one
 release. It is the controller of the `gitops.norca.io/Binding` objects: a
-Binding names a Git repository (or a published stack of a registry, or the
-configuration package of a federation) and the secrets of its credentials
-and tokens, and the operator keeps the
+Binding names a Git repository (or a published stack of a registry) and the
+secrets of its credentials and tokens, and the operator keeps the
 cluster as the source says: it follows the branch, plans and applies the
 stacks, heals drift, tests, rolls back and notifies, as the GitOps daemon of
 norca-deployer does outside the cluster.
@@ -63,7 +62,6 @@ The policy bound to the job grants:
 | Objects `rigger.norca.io/Release` | `read` (the drift of a stack's releases) |
 | The lease Variable `controller-lease/norca-gitops*` in `lease_namespace` | `list`, `read`, `write` (with leader election) |
 | `agent`, `node` | `read` (the region of the local agent) |
-| `federation` | `read`, when `namespace` is `*` or `norca-system`: the events of the pointer of the federation, which poll the Binding `federation` at once (its runs read the pointer and the packages with the Binding's token) |
 | Namespaces | `list-jobs`, the narrowest capability: a named namespace block needs one of its own so that the namespace stays allowed and, in the lease namespace, the lease Variable is reachable |
 
 With `namespace = "*"` (the default) the Bindings are served in every
@@ -117,21 +115,9 @@ spec {
 }
 ```
 
-A Binding has exactly one source: `repository`, `published` or
-`federation`. The kind's schema and rules, and the operator, refuse a secret
+A Binding has exactly one source: `repository` or `published`. The kind's schema and rules, and the operator, refuse a secret
 that is not below `gitops/<name of the Binding>/` or `gitops/shared/` of the
 Binding's own namespace (no `.` or `..` segment).
-
-The `federation` source is the configuration binding of a region in a
-federation of regions: it applies the configuration package of the
-federation. `trusted_keys` are the PEM public keys the package must be
-signed with, and `adopt = true` lets the package take over resources no
-release owns. The operator takes it only as the Binding `federation` of
-`norca-system`, with `tokens.default` and without `values`, `values_secret`
-or `key_secret`. A federation Binding names no region: the operator fills
-in none for it and refuses one it names. norca-deployer makes its token, in
-`gitops/federation/token` (see the regional mode in the multi-region
-documentation of norca-deployer).
 
 ### The secrets
 
@@ -222,29 +208,14 @@ uninstalling the release leaves it
 
 The schema of `binding.kind.hcl` is **copied** from
 `internal/operator/kind/binding.schema.json` of norca-deployer, commit
-`32a35ea` (a module can't reference another repository); the rules and columns are those of `binding.kind.hcl`
-there. When the schema changes in norca-deployer, copy it again and raise the
+`81f36a1` (a module can't reference another repository); the rules and columns are those of
+`binding.kind.hcl` there. When the schema changes in norca-deployer, copy it again and raise the
 version of the module.
 
-Version 0.2.0 takes the `federation` source: the schema has
-`spec.federation`, and the first rule takes exactly one of `repository`,
-`published` and `federation`. Its notification events are those of
-norca-deployer again (`awaiting-approval` and `rejected`, which 0.1.0
-lacked). Its policy reads the federation, so that the operator gets the
-events of the pointer. The spec takes `prune_guarded_request` (set by
-`norca-deployer gitops sync --object norca-system/federation
---prune-guarded`). The status names what the operator writes of a
-federation Binding: the requests no run has ended yet and the ones a run
-ended (`syncRequestPending`, `syncRequestServed`,
-`pruneGuardedRequestPending`, `pruneGuardedRequestServed`) with what they
-were asked for (`syncRequestCommit`, `syncRequestOlderCommit`,
-`pruneGuardedRequestObject`) and why one ended without it (`requestEnded`);
-the applied package (`lastAppliedDigest`, `lastAppliedObject`, and
-`lastAppliedLineage`, the lineage of the config of the federation it was
-published in); `older` and `olderCommit` for a package the binding only
-planned because it is older than the applied one or of another lineage;
-`plannedObject`; and `waits` and `waitSince` for the runs that waited for a
-package.
+The spec takes `values_files`, the values files of the subpath merged in
+their order (`${region}` in a name is the region of the run, a trailing `?`
+makes a file optional). The first rule takes exactly one of `repository` and
+`published`.
 
 ## Install
 
@@ -254,7 +225,7 @@ From the global registry, synced once in the region:
 norca namespace apply -description "Norca operators" norca-system   # once
 norca rigger registry sync global
 norca operator api -namespace norca-system -X PUT /v1/rigger/install <<'EOF'
-{"Release": "norca-gitops", "Registry": "global", "Module": "norca/norca-gitops", "Version": "~> 0.2"}
+{"Release": "norca-gitops", "Registry": "global", "Module": "norca/norca-gitops", "Version": "~> 0.3"}
 EOF
 norca rigger release status norca-gitops -namespace norca-system
 ```

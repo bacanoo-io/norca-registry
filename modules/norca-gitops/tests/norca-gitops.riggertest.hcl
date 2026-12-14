@@ -111,11 +111,8 @@ test "one instance runs without leader election by default" {
       node {
         policy = "read"
       }
-      federation {
-        policy = "read"
-      }
     EOT
-    error_message = "the policy of one instance: the Bindings, read-secret below gitops/ only, the federation read, no lease"
+    error_message = "the policy of one instance: the Bindings, read-secret below gitops/ only, no lease"
   }
 }
 
@@ -184,9 +181,6 @@ test "several instances run on different nodes with leader election" {
       node {
         policy = "read"
       }
-      federation {
-        policy = "read"
-      }
     EOT
     error_message = "the policy lets the instances read and write the lease, next to the Bindings"
   }
@@ -243,7 +237,7 @@ test "one namespace is served: the lease block has the lease only" {
         policy = "read"
       }
     EOT
-    error_message = "team-a has the rules of the Bindings, norca-system the lease and nothing else; no federation read, as the operator does not serve norca-system"
+    error_message = "team-a has the rules of the Bindings, norca-system the lease and nothing else"
   }
 
   # The operator never reads the secrets of a whole namespace.
@@ -253,19 +247,18 @@ test "one namespace is served: the lease block has the lease only" {
   }
 }
 
-# The kind takes the three sources of the Binding of norca-deployer,
-# exactly one of them: a federation source is the configuration package of
-# the federation, checked against its trusted keys.
+# The kind takes the two sources of the Binding of norca-deployer, exactly
+# one of them, and the values files of the subpath.
 
-test "the kind takes a federation source" {
+test "the kind takes a repository or a published source" {
   assert {
-    condition     = jsondecode(resource.kind.binding.schema).properties.spec.properties.federation.required == ["trusted_keys"]
-    error_message = "spec.federation requires trusted_keys"
+    condition     = contains(keys(jsondecode(resource.kind.binding.schema).properties.spec.properties), "values_files")
+    error_message = "spec.values_files is in the schema"
   }
 
   assert {
-    condition     = resource.kind.binding.rule[0].expression == "[has(self.spec.repository), has(self.spec.published), has(self.spec.federation)].filter(s, s).size() == 1"
-    error_message = "the first rule takes exactly one of repository, published and federation"
+    condition     = resource.kind.binding.rule[0].expression == "has(self.spec.repository) != has(self.spec.published)"
+    error_message = "the first rule takes exactly one of repository and published"
   }
 }
 

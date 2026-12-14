@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The GitOps bindings (internal/operator/kind/binding.kind.hcl and
-# binding.schema.json of norca-deployer, commit 32a35ea; the schema is
+# binding.schema.json of norca-deployer, commit 81f36a1; the schema is
 # copied from there, the module can't reference another repository).
 # norca-gitops runs the binding of each object: it follows a Git
-# repository, a published stack or the configuration package of a
-# federation and applies it with the tokens the object names.
+# repository or a published stack and applies it with the tokens the object
+# names.
 #
 # A Binding names the secrets of its credentials and tokens; they are paths
 # of the secret store in its own namespace, below gitops/<name of the
@@ -32,7 +32,7 @@ kind "binding" {
             type                 = "object"
             required             = ["url"]
             additionalProperties = false
-            description          = "The Git repository of the binding; a binding has a repository, published or federation, one of them"
+            description          = "The Git repository of the binding; a binding has a repository or published, one of them"
             properties = {
               provider = {
                 type        = "string"
@@ -100,27 +100,6 @@ kind "binding" {
               }
             }
           }
-          federation = {
-            type                 = "object"
-            required             = ["trusted_keys"]
-            additionalProperties = false
-            description          = "The configuration package of the federation as the source; only the Binding federation of norca-system"
-            properties = {
-              trusted_keys = {
-                type     = "array"
-                minItems = 1
-                items = {
-                  type      = "string"
-                  minLength = 1
-                }
-                description = "PEM public keys, one of which must have signed the package"
-              }
-              adopt = {
-                type        = "boolean"
-                description = "Lets the package take over resources of the region that no release owns"
-              }
-            }
-          }
           workbook = {
             type                 = "object"
             additionalProperties = false
@@ -144,6 +123,14 @@ kind "binding" {
             type        = "string"
             pattern     = "^gitops/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+$"
             description = "The secret with the master key of the !enc: values"
+          }
+          values_files = {
+            type = "array"
+            items = {
+              type    = "string"
+              pattern = "^((\\.|\\.\\.\\.+|([^/$]|\\$\\{region\\})*([^/.$]|\\$\\{region\\})([^/$]|\\$\\{region\\})*)/)*([^/$]|\\$\\{region\\})*\\.vars\\.hcl\\??$"
+            }
+            description = "Values files (*.vars.hcl) of the subpath, merged in their order: no element is empty or .., the last is the file, $${region} is the region of the run, a trailing ? makes a file optional"
           }
           tokens = {
             type                 = "object"
@@ -375,10 +362,6 @@ kind "binding" {
             type        = "string"
             description = "A new value clears the failures of the binding"
           }
-          prune_guarded_request = {
-            type        = "string"
-            description = "A new value runs a federation binding once with prune-guarded: the servers delete and change what its runs hold"
-          }
         }
       }
       status = {
@@ -392,26 +375,6 @@ kind "binding" {
           }
           lastAppliedCommit = {
             type = "string"
-          }
-          lastAppliedDigest = {
-            type        = "string"
-            description = "The whole digest of the package a federation binding applied last"
-          }
-          lastAppliedObject = {
-            type        = "string"
-            description = "The object, <epoch>.<version>-<digest>, of the package a federation binding applied last: the pair it was published and signed as"
-          }
-          lastAppliedLineage = {
-            type        = "string"
-            description = "The lineage of the config of the federation the applied package was published in, which its signed statement names: a package of another lineage is never applied by a run of its own"
-          }
-          older = {
-            type        = "string"
-            description = "Why the last run of a federation binding only planned the package of the pointer: it was published as a pair that is not above the pair of the applied package, or in a config of another lineage"
-          }
-          olderCommit = {
-            type        = "string"
-            description = "The revision of that package: a sync_request made after the status showed it applies it"
           }
           lastRun = {
             type = "string"
@@ -447,50 +410,14 @@ kind "binding" {
             type        = "string"
             description = "The value of resume_request the operator acted on"
           }
-          pruneGuardedRequestPending = {
-            type        = "string"
-            description = "The value of prune_guarded_request no run has ended yet: every run carries it"
-          }
-          pruneGuardedRequestServed = {
-            type        = "string"
-            description = "The value of prune_guarded_request a run ended: it succeeded, or it failed and is not retried"
-          }
-          syncRequestCommit = {
-            type        = "string"
-            description = "The revision of a federation binding the pending sync_request was asked for: a run of another revision ends it without applying for it"
-          }
-          pruneGuardedRequestObject = {
-            type        = "string"
-            description = "The package of a federation binding the pending prune_guarded_request is for, plannedObject when it was taken: a run prunes what is held only when it applies exactly that object"
-          }
-          plannedObject = {
-            type        = "string"
-            description = "The object, <epoch>.<version>-<digest>, of the package held and takesOver are of: the package the last run of a federation binding that planned was for"
-          }
-          syncRequestOlderCommit = {
-            type        = "string"
-            description = "The package the binding does not apply by itself (olderCommit: an older one, or one of another lineage) that the status showed when the pending sync_request was taken: only such a sync applies it"
-          }
-          requestEnded = {
-            type        = "string"
-            description = "Why the last request ended without what it asked for; a new request clears it"
-          }
-          waits = {
-            type        = "integer"
-            description = "The runs in a row that waited for the package of the pointer; no failures of consecutiveFailures"
-          }
-          waitSince = {
-            type        = "string"
-            description = "When the first of those runs ran"
-          }
         }
       }
     }
   })
 
   rule {
-    expression = "[has(self.spec.repository), has(self.spec.published), has(self.spec.federation)].filter(s, s).size() == 1"
-    message    = "a Binding has exactly one source: repository, published or federation"
+    expression = "has(self.spec.repository) != has(self.spec.published)"
+    message    = "a Binding has exactly one source: repository or published"
   }
 
   rule {
