@@ -1,4 +1,0 @@
-{
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/mtls-gateway\"},\"image\":{\"docker-manifest-digest\":\"sha256:6f43a1be68c679103cc8a99d62d21d419502da0d4c17fb5de7bd4594395a9c33\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"mtls-gateway\",\"rigger.version\":\"0.2.2\"}}",
-  "signature": "MEUCIBqA4mBrYJPPV9Enx6byFTo8X1Hq/NjVsLI5CLEkpAgeAiEApjCWCUYMtAxZDcaGM+9LquwIzHG8/2hSaay0g+lG6mA="
-}

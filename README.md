@@ -8,7 +8,7 @@ SPDX-License-Identifier: MPL-2.0
 The public module registry of [Norca](https://github.com/bacanoo-io/norca):
 the modules of [Rigger](https://github.com/bacanoo-io/norca/tree/main/rigger),
 Norca's package manager, that install the infrastructure around a Norca
-cluster (NATS, the cross-region mTLS gateway, the backup store, the git
+cluster (NATS, the backup store, the git
 server and image registry, PostgreSQL, observability with OpenObserve and the
 OpenTelemetry Collector, the edge router, optional Consul) and the operator
 modules. A module holds object kinds, ACL and admission policies next to its
@@ -29,7 +29,6 @@ in the documentation for an overview of every module.
 | [consul](modules/consul/README.md) | 0.3.1 | The official HashiCorp Consul release (BSL 1.1, referenced, never shipped; accepted by the user at install): servers, client agents, gossip, TLS and ACL bootstrap, optional snapshots to S3 |
 | [forgejo](modules/forgejo/README.md) | 0.2.1 | Forgejo (GPL-3.0-or-later, referenced, never shipped) as the internal git server and container registry |
 | [loadbalancer-operator](modules/loadbalancer-operator/README.md) | 0.5.1 | The LoadBalancer operator: its object kinds, ACL and admission policies and the controller job |
-| [mtls-gateway](modules/mtls-gateway/README.md) | 0.2.2 | The cross-region native mTLS gateway of a region: an SNI passthrough Envoy on the gateway nodes |
 | [nats](modules/nats/README.md) | 2.0.1 | A NATS cluster per region for the applications: JetStream, supercluster gateways, TLS, users in accounts |
 | [nats-demo](modules/nats-demo/README.md) | 1.0.0 | A demonstration of the language of the modules: a NATS cluster in a smaller shape |
 | [nodescaler-operator](modules/nodescaler-operator/README.md) | 0.11.1 | The node scaling operator: its ACL policy and job, and optionally the join endpoint of new nodes |
