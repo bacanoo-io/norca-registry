@@ -333,22 +333,6 @@ variable "forgejo_tls_server_name" {
   }
 }
 
-variable "mtls_gateway_metrics_enabled" {
-  description = "Scrape the Envoy statistics of the mTLS gateways (metrics_enabled of the mtls-gateway module) on the node: service mtls_gateway_metrics_service."
-  type        = bool
-  default     = true
-}
-
-variable "mtls_gateway_metrics_service" {
-  description = "Service of the gateway statistics (<service_name>-metrics of the mtls-gateway module)."
-  type        = string
-  default     = "mtls-gateway-metrics"
-
-  validation {
-    pattern = "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$"
-  }
-}
-
 variable "consul_metrics_enabled" {
   description = "Scrape the Consul agent of the node (metrics_enabled of the consul module registers its HTTP port as consul_metrics_service) on 127.0.0.1, with the token of consul_metrics_secret_path."
   type        = bool

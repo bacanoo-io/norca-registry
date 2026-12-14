@@ -10,7 +10,7 @@ every node of a Norca cluster (a system job), shipping to
 [OpenObserve](../openobserve/README.md):
 
 - **metrics of the node and the platform**, on by default: the host, the
-  Norca agent, and the NATS, Forgejo, mTLS gateway, Consul and PostgreSQL
+  Norca agent, and the NATS, Forgejo, Consul and PostgreSQL
   instances of the node, found through the native catalog;
 - the **Norca agent** either scraped (its Prometheus output, the default) or,
   in the **OTLP mode** (`nomad_otlp_enabled`), pushing OTLP to the collector
@@ -143,7 +143,6 @@ the catalog are filtered by the node ID of the instance
 | NATS | `nats_metrics_enabled` (on) | service `nats-metrics` (the exporter of the nats module, `metrics_enabled = true` there): `/metrics` | nats-server has no Prometheus endpoint, hence the exporter |
 | RustFS | (rustfs module: `metrics_enabled`) | RustFS 1.0.1 has no Prometheus endpoint; it **pushes** OTLP/HTTP to the OTLP receiver of the collector of its node | `otlp_enabled` (on) |
 | Forgejo | `forgejo_metrics_enabled` (on) | service `forgejo` with the tag `metrics` (`metrics_enabled` of the forgejo module): `/metrics` with `Authorization: Bearer` from the secret `forgejo/metrics` (item `token`, optional); HTTPS for instances tagged `https` (`forgejo_tls_server_name`) | |
-| mTLS gateway | `mtls_gateway_metrics_enabled` (on) | service `mtls-gateway-metrics` (`metrics_enabled` of the mtls-gateway module, with `envoy_task_enabled`): Envoy's `/stats/prometheus` | the injected Envoy has no admin interface |
 | Consul | `consul_metrics_enabled` (on) | service `consul-metrics` (`metrics_enabled` of the consul module): `127.0.0.1:<port>/v1/agent/metrics?format=prometheus` with the token of the secret `consul/metrics` (`agent:read`, optional) | |
 | PostgreSQL | `postgres_metrics_enabled` (on) | `postgresql` receiver (OpenObserve's documented way) for every instance of the catalog service `postgres` on the node, as the role `monitoring` (`pg_monitor`) with the password of `postgres/monitoring` (optional) | the monitoring role of the postgres module |
 | The collector | `self_metrics_enabled` (on) | its own metrics on `127.0.0.1` and a dynamic port | |
@@ -154,7 +153,7 @@ fails with an authentication error instead of holding up the collector.
 
 **Discovery** uses the Prometheus receiver's `nomad_sd_configs` against the
 local agent (`nomad_address`), one per namespace of `discovery_namespaces`
-(`["default"]`; add the namespaces of your NATS, Forgejo, gateway and Consul
+(`["default"]`; add the namespaces of your NATS, Forgejo and Consul
 jobs), authenticated with the collector's workload identity (`identity { file
 = true }`, the file `secrets/norca_token`, sent as `Authorization: Bearer`; a workload identity may read the
 service registrations of any namespace). PostgreSQL is found with
@@ -292,7 +291,6 @@ exports fail until the collector restarted.
 | `discovery_namespaces` | `["default"]` | |
 | `nats_metrics_enabled`, `nats_metrics_service` | `true`, `nats-metrics` | |
 | `forgejo_metrics_enabled`, `forgejo_service`, `forgejo_metrics_secret_path`, `forgejo_tls_server_name` | `true`, `forgejo`, `forgejo/metrics`, `forgejo.internal` | |
-| `mtls_gateway_metrics_enabled`, `mtls_gateway_metrics_service` | `true`, `mtls-gateway-metrics` | |
 | `consul_metrics_enabled`, `consul_metrics_service`, `consul_metrics_secret_path` | `true`, `consul-metrics`, `consul/metrics` | |
 | `postgres_metrics_enabled`, `postgres_service`, `postgres_user`, `postgres_secret_path`, `postgres_tls` | `true`, `postgres`, `monitoring`, `postgres/monitoring`, `none` | |
 | `self_metrics_enabled` | `true` | |

@@ -25,7 +25,6 @@ output "notes" {
       ["  catalog of the namespaces ${join(", ", var.discovery_namespaces)}, instances on the node only:"],
       var.nats_metrics_enabled ? [" ${var.nats_metrics_service}"] : [],
       var.forgejo_metrics_enabled ? [" ${var.forgejo_service} (tag metrics)"] : [],
-      var.mtls_gateway_metrics_enabled ? [" ${var.mtls_gateway_metrics_service}"] : [],
       var.consul_metrics_enabled ? [" ${var.consul_metrics_service}"] : [],
     ))] : [],
     var.postgres_metrics_enabled ? ["  PostgreSQL: service ${var.postgres_service} in the namespace of the job, role ${var.postgres_user}"] : [],
