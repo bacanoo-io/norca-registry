@@ -1,4 +1,4 @@
 {
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/nats\"},\"image\":{\"docker-manifest-digest\":\"sha256:5c90ec5f1b5758b57218fa9aa737016d36ed0d1127e00992002f546b3de40a2c\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"nats\",\"rigger.version\":\"2.1.0\"}}",
-  "signature": "MEUCIG2qyZA3J/wicQBEF0rYdolJdC1OabV3BCPJxoT1AwdtAiEAs2/kP6NNNjiMIUzYCPvFlJz7AkJ7V4yrGiqYPrelCug="
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/nats\"},\"image\":{\"docker-manifest-digest\":\"sha256:243c76f29a2449a2a872d1fb3aa037fc47e6e59cdc85324a3fde54935e8dbc84\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"nats\",\"rigger.version\":\"2.1.1\"}}",
+  "signature": "MEYCIQD6z2h7GS9P9sp03kZhVEWfQqvG39t7hiTiNL2UNy6bxwIhALx70hkVLh0iULygJVvNWUAN5Oyz77Vax5amLDIxmFYu"
 }
