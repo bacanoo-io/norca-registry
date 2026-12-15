@@ -223,8 +223,13 @@ the new accounts. Recreate or migrate them before the switch.
 
 ## Multi-region walkthrough
 
-Three regions, one per cloud (`aws`, `gcp`, `hetzner`), federated, with the
-VPN between the nodes. The NATS ports are bound to the VPN interface through
+Three regions, one per cloud (`aws`, `gcp`, `hetzner`), with the VPN between
+the nodes. Every region is its own Norca cluster with its own token, so each
+region's commands go to an address of that region: before the commands of a
+region, set `NORCA_ADDR` to a server of that region and `NORCA_TOKEN` to a
+token of that region (for example `export NORCA_ADDR=https://<server of aws>:4646`
+and `export NORCA_TOKEN=<token of aws>`), and change both when you move on to
+the next region. The NATS ports are bound to the VPN interface through
 a client `host_network`, e.g. on every client:
 
 ```hcl
@@ -236,12 +241,16 @@ client {
 ```
 
 1. **Secrets per region** (each region has its own Variables; a shared CA
-   lets the gateways verify each other):
+   lets the gateways verify each other). Run each command with the
+   `NORCA_ADDR` and `NORCA_TOKEN` of its region:
 
    ```
-   norca var put -region aws nomad/jobs/nats tls_ca=@ca.pem tls_cert=@aws.pem tls_key=@aws-key.pem client_token=<token>
-   norca var put -region gcp nomad/jobs/nats tls_ca=@ca.pem tls_cert=@gcp.pem tls_key=@gcp-key.pem client_token=<token>
-   norca var put -region hetzner nomad/jobs/nats ...
+   # NORCA_ADDR and NORCA_TOKEN of aws
+   norca var put nomad/jobs/nats tls_ca=@ca.pem tls_cert=@aws.pem tls_key=@aws-key.pem client_token=<token>
+   # NORCA_ADDR and NORCA_TOKEN of gcp
+   norca var put nomad/jobs/nats tls_ca=@ca.pem tls_cert=@gcp.pem tls_key=@gcp-key.pem client_token=<token>
+   # NORCA_ADDR and NORCA_TOKEN of hetzner
+   norca var put nomad/jobs/nats ...
    ```
 
 2. **A variable file per region**, with the gateway addresses of the other
@@ -266,19 +275,22 @@ client {
    `cluster_name`, by default the region name. The TLS certificates must be
    valid for the gateway URLs (here the VPN addresses).
 
-3. **Deploy the module in every region**, one release per region (the
-   region of a release is its own, `-region`):
+3. **Deploy the module in every region**, one release per region, each sent
+   to an address of its own region:
 
    ```
-   norca rigger install <checkout>/modules/nats -name nats -region aws -f aws.vars.hcl
-   norca rigger install <checkout>/modules/nats -name nats -region gcp -f gcp.vars.hcl
-   norca rigger install <checkout>/modules/nats -name nats -region hetzner -f hetzner.vars.hcl
+   # NORCA_ADDR and NORCA_TOKEN of aws
+   norca rigger install <checkout>/modules/nats -name nats -f aws.vars.hcl
+   # NORCA_ADDR and NORCA_TOKEN of gcp
+   norca rigger install <checkout>/modules/nats -name nats -f gcp.vars.hcl
+   # NORCA_ADDR and NORCA_TOKEN of hetzner
+   norca rigger install <checkout>/modules/nats -name nats -f hetzner.vars.hcl
    ```
 
-   (or the install request of the global registry in each region, with
-   `-region` of `norca operator api` and the values in `ValuesJSON`). The addresses of
-   the gateways of a region are listed by
-   `norca service info -region aws nats-gateway`.
+   (or the install request of the global registry in each region, sent to
+   that region's address with the values in `ValuesJSON`). The addresses of
+   the gateways of a region are listed by `norca service info nats-gateway`
+   against an address of that region.
 
 4. **Check** on any server's monitoring port (`norca service info nats-monitor`):
    `/routez` (routes to the other servers of the region), `/gatewayz`

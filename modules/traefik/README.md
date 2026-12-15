@@ -137,8 +137,7 @@ and is not interpolated by the job's templates.
 With `mtls`, Traefik gets a workload certificate of Norca's native mTLS (the
 admin service has an `mtls` block in app mode). For every backend of
 `mtls_backends` the module writes a servers transport `mtls-<name>` that presents
-the certificate, trusts the trust bundle of the region (and of the federated
-regions), and checks that the backend's certificate carries the DNS name
+the certificate, trusts the trust bundle of the region, and checks that the backend's certificate carries the DNS name
 `<service>.service.<namespace>.norca`. The client renews the certificate and
 Traefik applies it without a restart.
 

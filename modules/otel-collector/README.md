@@ -266,8 +266,7 @@ collector reads `ca_file` only when it loads its configuration (in v0.162.0
 `reload_interval` reloads certificates and keys, not the CAs of a client), and
 it uses only the bundle, not its own certificate. The mtls block therefore sets
 `change_mode = "signal"`, `change_signal = "SIGHUP"`, `change_on = "bundle"`:
-when a CA joins the trust bundle (a rotation in this region or a federated
-one), the client sends SIGHUP and the collector rebuilds its pipelines with the
+when a CA joins the trust bundle (a rotation in this region), the client sends SIGHUP and the collector rebuilds its pipelines with the
 new bundle, as for a changed configuration; renewals of its own certificate
 change nothing. Since module version 0.1.1; before, a CA rotation made the
 exports fail until the collector restarted.

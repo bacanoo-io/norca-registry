@@ -29,14 +29,14 @@ in the documentation for an overview of every module.
 | [consul](modules/consul/README.md) | 0.3.1 | The official HashiCorp Consul release (BSL 1.1, referenced, never shipped; accepted by the user at install): servers, client agents, gossip, TLS and ACL bootstrap, optional snapshots to S3 |
 | [forgejo](modules/forgejo/README.md) | 0.2.1 | Forgejo (GPL-3.0-or-later, referenced, never shipped) as the internal git server and container registry |
 | [loadbalancer-operator](modules/loadbalancer-operator/README.md) | 0.5.1 | The LoadBalancer operator: its object kinds, ACL and admission policies and the controller job |
-| [nats](modules/nats/README.md) | 2.0.1 | A NATS cluster per region for the applications: JetStream, supercluster gateways, TLS, users in accounts |
+| [nats](modules/nats/README.md) | 2.1.1 | A NATS cluster per region for the applications: JetStream, supercluster gateways, TLS, users in accounts |
 | [nats-demo](modules/nats-demo/README.md) | 1.0.0 | A demonstration of the language of the modules: a NATS cluster in a smaller shape |
 | [nodescaler-operator](modules/nodescaler-operator/README.md) | 0.11.1 | The node scaling operator: its ACL policy and job, and optionally the join endpoint of new nodes |
 | [norca-acme](modules/norca-acme/README.md) | 0.3.1 | The ACME operator: certificate issuers that sign through an ACME certificate authority such as Let's Encrypt |
 | [norca-dns](modules/norca-dns/README.md) | 0.3.1 | The DNS records operator: the `norca.io/DNSRecord` kind and the controller that keeps the record sets |
 | [norca-gitops](modules/norca-gitops/README.md) | 0.3.0 | The GitOps operator: the `gitops.norca.io/Binding` kind and the controller that follows Git repositories and published stacks |
 | [norca-provider](modules/norca-provider/README.md) | 0.5.1 | The provider application: node providers, load balancer classes and DNS zones of its configuration |
-| [openobserve](modules/openobserve/README.md) | 0.2.2 | OpenObserve (AGPL-3.0, referenced, never shipped) as the observability backend: a single node or a cluster |
+| [openobserve](modules/openobserve/README.md) | 0.3.1 | OpenObserve (AGPL-3.0, referenced, never shipped) as the observability backend: a single node or a cluster |
 | [otel-collector](modules/otel-collector/README.md) | 0.4.0 | The OpenTelemetry Collector on every node: host, agent and service metrics (scraped or pushed over OTLP), OTLP, export to OpenObserve |
 | [postgres](modules/postgres/README.md) | 0.4.1 | A single PostgreSQL server: databases and roles from the secret store, optional TLS and dumps to S3 |
 | [postgres-demo](modules/postgres-demo/README.md) | 0.3.1 | A demonstration of the language of the modules: a single PostgreSQL server |
@@ -44,7 +44,7 @@ in the documentation for an overview of every module.
 | [rustfs](modules/rustfs/README.md) | 0.2.1 | RustFS (Apache-2.0) as the S3 store of the Norca backups: single node or distributed |
 | [seaweedfs](modules/seaweedfs/README.md) | 0.1.1 | A single SeaweedFS server (Apache-2.0, referenced, never shipped): the storage of seaweedfs-csi |
 | [seaweedfs-csi](modules/seaweedfs-csi/README.md) | 0.1.1 | The SeaweedFS CSI driver on every node: the mount service and the CSI plugin |
-| [traefik](modules/traefik/README.md) | 0.3.2 | Traefik Proxy (MIT) as the edge router of a region: entrypoints, certificates, routes from the catalog |
+| [traefik](modules/traefik/README.md) | 0.4.1 | Traefik Proxy (MIT) as the edge router of a region: entrypoints, certificates, routes from the catalog |
 | lib/placement | 1.1.0 | A library the other modules call for the placement of a job and the reference of an image; not installed on its own |
 
 Each module's README describes what it deploys, its prerequisites, its

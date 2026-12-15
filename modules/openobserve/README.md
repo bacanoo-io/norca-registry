@@ -309,8 +309,7 @@ What can't use them, and the alternative taken:
   instance (in single mode of the service; collectors retry). Renewals are
   spread over the instances by the client's jitter (about every 16 hours
   with the default `leaf_cert_ttl` of 24h), but a CA rotation (automatic
-  after two thirds of the CA's lifetime, or `PUT /v1/mtls/ca/rotate`; also
-  that of a federated region, whose CA joins the trust bundle) reaches every
+  after two thirds of the CA's lifetime, or `PUT /v1/mtls/ca/rotate`) reaches every
   instance within seconds: all nodes of the job restart within a few seconds
   of each other, a short outage of the whole service. Rotate CAs on request
   at a quiet time. The bootstrap task, which has finished by then, is not

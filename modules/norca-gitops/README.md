@@ -115,9 +115,15 @@ spec {
 }
 ```
 
-A Binding has exactly one source: `repository` or `published`. The kind's schema and rules, and the operator, refuse a secret
-that is not below `gitops/<name of the Binding>/` or `gitops/shared/` of the
-Binding's own namespace (no `.` or `..` segment).
+A Binding has exactly one source: `repository` or `published`. The kind's
+schema and rules, and the operator, refuse a secret that is not below
+`gitops/<name of the Binding>/` or `gitops/shared/` of the Binding's own
+namespace (no `.` or `..` segment).
+
+`values_files` lists the values files of the subpath that are merged in their
+order, for example `values_files = ["values/base.vars.hcl",
+"values/${region}.vars.hcl?"]`. `${region}` in a name is the region of the
+run; a trailing `?` makes a file optional.
 
 ### The secrets
 
