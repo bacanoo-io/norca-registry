@@ -1,4 +1,4 @@
 {
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/otel-collector\"},\"image\":{\"docker-manifest-digest\":\"sha256:28d7bed39d665310c1c5cbde3e1552dd3e14485da2ea56bb919c52fdd9cc53db\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"otel-collector\",\"rigger.version\":\"0.3.0\"}}",
-  "signature": "MEUCIQCIUdVovUmntUC50ouh5p54FRigprh8CL2cbnG9z8WSygIgK4vg0j2HdgQo0pQ12JZzQJLv3+SwIICgSB9P6BgEDMQ="
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/otel-collector\"},\"image\":{\"docker-manifest-digest\":\"sha256:489284bb0f9ba000e652daac0e2043b6abdc4ce8245a02712af4c07f48fc4e47\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"otel-collector\",\"rigger.version\":\"0.4.0\"}}",
+  "signature": "MEYCIQCDNOpTqBuGkpROYbzknqjJZAmDyO+1WSZqdMJr3PRU2wIhAPF1O4B0fV6GUPiovqI7Ny2A8Y8IhLq177XobMt0+NB6"
 }
