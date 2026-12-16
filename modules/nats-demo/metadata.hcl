@@ -1,6 +1,6 @@
 module {
   name        = "nats-demo"
-  version     = "1.0.0"
+  version     = "1.0.1"
   description = "A NATS cluster per region for the applications: JetStream, users in accounts, TLS, and optionally the changes of the Norca region as a leaf node of the system bus."
   url         = "https://nats.io"
   license     = "Apache-2.0" # NATS server; the official image is referenced, not shipped

@@ -75,7 +75,7 @@ In a stack the module is `source = "norca/seaweedfs"`. From the root of a
 checkout of this registry:
 
 ```shell
-rigger install ./modules/seaweedfs -name seaweedfs -var node=storage-1
+norca rigger install ./modules/seaweedfs -name seaweedfs -var node=storage-1
 ```
 
 Outputs: `job`, `filer_service` (the `filer_service` of seaweedfs-csi),
@@ -90,3 +90,6 @@ package manager. Version 0.1.1 changes no resource: this README and the
 descriptions name Rigger's modules instead of packs.
 
 Version 0.2.0 adds the outputs `filer_ref` and `master_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.
+
+Version 0.2.1 changes no resource: this README installs with `norca rigger
+install`, as the rigger program no longer talks to a cluster.

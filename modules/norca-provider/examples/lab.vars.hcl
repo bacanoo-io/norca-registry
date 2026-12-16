@@ -10,7 +10,7 @@
 # default of host_addresses.
 #   norca var put -namespace norca-system nomad/jobs/norca-provider LAB_TOKEN=...
 #   norca var put -namespace norca-system nodescaler/providers/lab token=...
-#   rigger install ./modules/norca-provider -name norca-provider -namespace norca-system -f modules/norca-provider/examples/lab.vars.hcl
+#   norca rigger install ./modules/norca-provider -name norca-provider -namespace norca-system -f modules/norca-provider/examples/lab.vars.hcl
 driver               = "raw_exec"
 allow_raw_exec_nodes = true
 port                 = 8480

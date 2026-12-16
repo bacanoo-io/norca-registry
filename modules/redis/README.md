@@ -10,8 +10,8 @@ without it Redis is a cache that starts empty. Run several releases for
 several independent servers.
 
 ```shell
-rigger install . -name cache -namespace apps
-rigger install . -name cache -namespace apps -f examples/persistent.vars.hcl
+norca rigger install . -name cache -namespace apps
+norca rigger install . -name cache -namespace apps -f examples/persistent.vars.hcl
 ```
 
 In a stack the password is generated and never written down:
@@ -103,3 +103,6 @@ does on the first render, before the Variable is fetched: every start
 ended with "Template failed". Now the template waits for the Variable.
 
 Version 0.5.0 adds the output `service_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.
+
+Version 0.5.1 changes no resource: this README installs with `norca rigger
+install`, as the rigger program no longer talks to a cluster.

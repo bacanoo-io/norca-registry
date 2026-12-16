@@ -239,3 +239,7 @@ of the form for the count as a condition (`show_if = "job_type ==
 form did not read (Rigger now warns of it). The resources are the same.
 
 Version 0.4.0 adds the output `service_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.
+
+Version 0.4.2 changes no resource: the comments of the example `acme`
+install with `norca rigger install`, as the rigger program no longer talks
+to a cluster.

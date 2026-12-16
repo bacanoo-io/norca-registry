@@ -136,7 +136,7 @@ In a stack the module is `source = "norca/seaweedfs-csi"`. From the root of
 a checkout of this registry:
 
 ```shell
-rigger install ./modules/seaweedfs-csi -name seaweedfs-csi
+norca rigger install ./modules/seaweedfs-csi -name seaweedfs-csi
 ```
 
 Outputs: `plugin_id` and `notes`. The job ID is `job_name`, or the release's
@@ -147,3 +147,6 @@ name when empty; the namespace and the region are the release's.
 The module was converted from the pack `seaweedfs-csi` 0.1.0 of Norca's
 earlier package manager. Version 0.1.1 changes no resource: this README and
 the descriptions of the variables name Rigger's modules instead of packs.
+
+Version 0.1.2 changes no resource: this README installs with `norca rigger
+install`, as the rigger program no longer talks to a cluster.

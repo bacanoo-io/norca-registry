@@ -100,7 +100,7 @@ the docker platform and a mock class.
 norca namespace apply -description "Norca operators" norca-system   # once
 norca var put -namespace norca-system nomad/jobs/norca-provider PROVIDER_TOKEN=... HCLOUD_TOKEN=...
 norca var put -namespace norca-system providers/hetzner-eu token=...
-rigger install ./modules/norca-provider -name provider -namespace norca-system -f modules/norca-provider/examples/hetzner.vars.hcl
+norca rigger install ./modules/norca-provider -name provider -namespace norca-system -f modules/norca-provider/examples/hetzner.vars.hcl
 norca object list norca.io/LoadBalancerClass
 ```
 
@@ -139,3 +139,7 @@ The module was converted from the pack `norca-provider` 0.5.0 of Norca's
 earlier package manager. Version 0.5.1 changes no resource: this README, the
 wording of the tests and the descriptions of the variables name Rigger's
 commands and modules instead of packs.
+
+Version 0.5.2 changes no resource: this README and the comments of the
+examples install with `norca rigger install`, as the rigger program no
+longer talks to a cluster.

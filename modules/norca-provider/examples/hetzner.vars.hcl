@@ -6,7 +6,7 @@
 # namespace of the job (the namespace of the release, norca-system):
 #   norca var put -namespace norca-system nomad/jobs/norca-provider PROVIDER_TOKEN=... HCLOUD_TOKEN=... tls_cert=@tls.crt tls_key=@tls.key
 #   norca var put -namespace norca-system providers/hetzner-eu token=...   # the same token, for the LoadBalancer operator
-#   rigger install ./modules/norca-provider -name norca-provider -namespace norca-system -f modules/norca-provider/examples/hetzner.vars.hcl
+#   norca rigger install ./modules/norca-provider -name norca-provider -namespace norca-system -f modules/norca-provider/examples/hetzner.vars.hcl
 secrets       = true
 tls_enabled   = true
 advertise_url = "https://norca-provider.service.norca-system.norca:8443"

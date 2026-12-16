@@ -8,9 +8,9 @@
 # norca-acme runs in the namespace norca-system: Traefik reads the services
 # there with a policy bound to its job (the notes of the module print it,
 # with namespace "norca-system" in place of "*" for this one only).
-#   rigger install ./modules/traefik -name traefik -f modules/traefik/examples/acme.vars.hcl
+#   norca rigger install ./modules/traefik -name traefik -f modules/traefik/examples/acme.vars.hcl
 #   norca acl policy apply -namespace default -job traefik traefik-catalog policy.hcl
-#   rigger install ./modules/norca-acme -name acme -namespace norca-system
+#   norca rigger install ./modules/norca-acme -name acme -namespace norca-system
 entrypoints = [
   { name = "web", port = 80, protocol = "http", redirect_to = "websecure" },
   { name = "websecure", port = 8443, protocol = "https" },

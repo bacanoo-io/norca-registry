@@ -85,7 +85,7 @@ from the namespace of the job**: a namespace (`default` by default), or `*`
 for every namespace. Empty is the namespace of the job.
 
 ```shell
-rigger install ./modules/loadbalancer-operator -name lb -namespace norca-system \
+norca rigger install ./modules/loadbalancer-operator -name lb -namespace norca-system \
   -var 'watch_namespace=*'
 ```
 
@@ -187,3 +187,7 @@ are in the namespace of the job). Version 0.5.1 changes no resource: this
 README, the comments of the examples, the wording of the tests and the
 descriptions of the variables name Rigger's commands and modules instead of
 packs.
+
+Version 0.5.2 changes no resource: this README and the comment of an
+example install with `norca rigger install`, as the rigger program no
+longer talks to a cluster.
