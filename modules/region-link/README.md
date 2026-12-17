@@ -507,12 +507,13 @@ once instead of trying failing gateways. Every address a DNS name of
 
 **Attempts.** A link whose gateway refuses the connection or the TLS
 handshake is attempted again, on the next gateway in round-robin order
-among those that pass the check. The number of attempts per link: with IP
-addresses only, one per address, at most three (one address: no second
-attempt); when any address is a DNS name, three, because a name may
-resolve to several gateways. With fewer passing gateways than attempts, an
-attempt may go to a gateway already tried. When the attempts run out, the
-link is closed and the client sees its connection close.
+among those that pass the check. A link has three attempts, whatever the
+addresses: the number is part of the import's filter chain, so it must not
+change with the addresses (a changed chain would be drained, cutting the
+import's established links). With fewer passing gateways than attempts, an
+attempt goes to a gateway already tried; with one address, every attempt
+goes to it. When the attempts run out, the link is closed and the client
+sees its connection close.
 
 The check does not use TLS, because a TLS check would pass the gateway and
 open a connection to the exported service each time. So **a gateway with a

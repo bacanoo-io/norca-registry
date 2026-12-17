@@ -8,7 +8,7 @@ output "export_chains" {
 
 output "import_routes" {
   value       = local.import_routes
-  description = "One route per import: the peer region (lower case), the service it exports, the local service name, its mTLS name (<local name>.service.<namespace>.<region>.norca, the SNI name its consumers send to the port imports), the link SNI name (<service>.<this region>.<peer>.link), the peer's link gateway addresses, the link SPIFFE ID of the peer's inbound group it verifies, and the connection attempts of a link (one per address, at most three; three when an address is a DNS name)."
+  description = "One route per import: the peer region (lower case), the service it exports, the local service name, its mTLS name (<local name>.service.<namespace>.<region>.norca, the SNI name its consumers send to the port imports), the link SNI name (<service>.<this region>.<peer>.link), the peer's link gateway addresses, the link SPIFFE ID of the peer's inbound group it verifies, and the connection attempts of a link (always three: the number is part of the import's filter chain and must not change with the addresses)."
 }
 
 output "link_trust_domain" {

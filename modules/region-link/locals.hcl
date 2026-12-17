@@ -93,12 +93,15 @@ locals {
       sni         = "${im.service}.${local.region}.${lower(im.peer)}.link"
       addresses   = im.addresses
       peer_spiffe = local.peer_spiffe_inbound[lower(im.peer)]
-      # The connection attempts of a link: one per gateway address, at most
-      # three; three when an address is a DNS name, which may resolve to
-      # several gateways.
-      connect_attempts = anytrue([
-        for a in im.addresses : !can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}:[0-9]+$", a))
-      ]) ? 3 : min(length(im.addresses), 3)
+      # The connection attempts of a link: always three, whatever the
+      # addresses. A gateway that refuses the connection or the handshake
+      # gets the next try, which goes to another gateway when there is one
+      # and to the same one again when the import has one address. The
+      # number must not depend on the addresses: it is a field of the
+      # import's filter chain, and a changed chain is drained, cutting its
+      # established links, while a change of the addresses alone changes
+      # only the import's cluster.
+      connect_attempts = 3
     }
   ]
 }
@@ -475,7 +478,8 @@ locals {
                 cluster      = "import_${r.peer}_${r.service}"
                 idle_timeout = local.link_idle_timeout
                 # A gateway that refuses the connection or the handshake
-                # between two health checks: the link tries another one.
+                # between two health checks: the link tries again, at
+                # another gateway when the import has more than one.
                 max_connect_attempts = r.connect_attempts
               }
             },

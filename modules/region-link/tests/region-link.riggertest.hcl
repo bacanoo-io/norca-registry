@@ -1565,8 +1565,8 @@ test "a link goes only to a gateway that passes the check" {
   assert {
     condition = [
       for fc in output.link_tables.outbound.listeners.resources[0].filter_chains : fc.filters[1].typed_config.max_connect_attempts
-    ] == [2, 1, 3]
-    error_message = "a link tries each gateway of the import once, at most three"
+    ] == [3, 3, 3]
+    error_message = "a link has three attempts, whatever the number of gateways"
   }
 }
 
@@ -1999,7 +1999,7 @@ test "a link port on the admin port is refused" {
   expect_error = "port is one of the local ports"
 }
 
-test "an import of IP addresses tries each gateway, at most three" {
+test "an import of IP addresses has three attempts, whatever their number" {
   values = {
     exports = []
     imports = [
@@ -2012,8 +2012,41 @@ test "an import of IP addresses tries each gateway, at most three" {
   assert {
     condition = [
       for fc in output.link_tables.outbound.listeners.resources[0].filter_chains : fc.filters[1].typed_config.max_connect_attempts
-    ] == [1, 2, 3]
-    error_message = "one attempt per gateway address, at most three"
+    ] == [3, 3, 3]
+    error_message = "three attempts for one, two and four gateway addresses"
+  }
+}
+
+# A test renders once, so the two imports below stand for two renders of
+# one import: they differ in their addresses (and in the names that come
+# from the service). With the names of a swapped for those of b, a's filter
+# chain must be b's: the addresses reach the cluster only. A changed chain
+# is drained, cutting the import's established links; a changed cluster
+# keeps them.
+test "the gateway addresses of an import change its cluster, not its filter chain" {
+  values = {
+    exports = []
+    imports = [
+      { peer = "us", service = "a", addresses = ["192.0.2.10:8443"] },
+      { peer = "us", service = "b", addresses = ["192.0.2.10:8443", "192.0.2.11:8443", "192.0.2.12:8443"] },
+    ]
+  }
+
+  assert {
+    condition     = replace(replace(jsonencode(output.link_tables.outbound.listeners.resources[0].filter_chains[0]), "us-a", "us-b"), "us_a", "us_b") == jsonencode(output.link_tables.outbound.listeners.resources[0].filter_chains[1])
+    error_message = "the filter chain of an import depends on its addresses"
+  }
+
+  assert {
+    condition     = replace(replace(jsonencode(merge(output.link_tables.outbound.clusters.resources[0], { load_assignment = null })), "us_a", "us_b"), "\"sni\":\"a.", "\"sni\":\"b.") == jsonencode(merge(output.link_tables.outbound.clusters.resources[1], { load_assignment = null }))
+    error_message = "apart from its endpoints, the cluster of an import depends on its addresses"
+  }
+
+  assert {
+    condition = [
+      for c in output.link_tables.outbound.clusters.resources : length(c.load_assignment.endpoints[0].lb_endpoints)
+    ] == [1, 3]
+    error_message = "the cluster of an import does not follow its addresses: one endpoint per address"
   }
 }
 
