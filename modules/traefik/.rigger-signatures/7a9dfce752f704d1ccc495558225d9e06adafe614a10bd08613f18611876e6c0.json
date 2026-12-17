@@ -1,4 +1,4 @@
 {
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/traefik\"},\"image\":{\"docker-manifest-digest\":\"sha256:a3fd1f3a689a33433774fae2b971729df8b8fa136e4beddcec70bf8fa132fd57\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"traefik\",\"rigger.version\":\"0.4.1\"}}",
-  "signature": "MEUCIDJAmGj2rEWoL6ECIAkHIqA1t1ZCcu3e3L0YW1omy1yGAiEAmNu0hdQlBP7kspjrtKTaxOfiQFu9grW36vBfY1bTGPg="
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/traefik\"},\"image\":{\"docker-manifest-digest\":\"sha256:4668f1b1a743f2806598ad58c5905421e7060ebc759a21aeb6b3b15eceefbd33\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"traefik\",\"rigger.version\":\"0.4.2\"}}",
+  "signature": "MEUCIBuM1D4SyIV5bmDaFIcpASGw2sEPJiP2cpKh2NPWbCIgAiEA7Odby74U1iDIfj2kw4dXRliuF2oR2YbvRf2IzXhALms="
 }
