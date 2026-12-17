@@ -1,4 +1,4 @@
 {
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/loadbalancer-operator\"},\"image\":{\"docker-manifest-digest\":\"sha256:7d9c98eff071768112ea20af09d5aa515534e626028b7a501ee0387bcde165ce\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"loadbalancer-operator\",\"rigger.version\":\"0.5.1\"}}",
-  "signature": "MEUCIANlypLivV+BUcutHq6ameKVu7T+8GLwqN4htVdCeg+DAiEA9f7T3g+2KPDI7r88dg60v4skI7uTuIB2TF64JgxP8K4="
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/loadbalancer-operator\"},\"image\":{\"docker-manifest-digest\":\"sha256:e4f23977b1b260c3f8a948c887231841781154281bf21f84408b0f84bad5359f\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"loadbalancer-operator\",\"rigger.version\":\"0.5.2\"}}",
+  "signature": "MEQCIFmGHvJBVRq3RIjzU2nlCsYp8Y/d1Q/z3Kk4NJe1o/DNAiB9b3xXdhQ8QiEVdzmGafmxGaOKetJk+t2IAghBmfnKjw=="
 }
