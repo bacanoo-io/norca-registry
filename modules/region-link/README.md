@@ -305,13 +305,16 @@ closes a link. Two changes still do:
 
 ## Ports
 
-- **The link port** (`port`, 8443): the only port of the module on a node
-  besides the metrics, static, on `host_network` when given (the interface
-  the peer regions reach). The callers' `addresses` name it.
+- **The ports on a node** are the link port and, with `metrics_enabled`,
+  the metrics ports; no other port of the module is published.
+- **The link port** (`port`, 8443): static, on `host_network` when given
+  (the interface the peer regions reach). The callers' `addresses` name it.
 - **The local ports**, inside the groups' network namespaces only and never
   published: from `local_port_base` (19000), the inbound mesh service
-  (19000), the exports (19001 and up), the outbound app service (19090) and
-  the imports (19100 and up). They stay **outside the clients' dynamic port
+  (19000), the exports (19001 and up), the outbound app service (19090),
+  with `metrics_enabled` the Envoy admin interface of each group on
+  127.0.0.1 (19091, the same number in both groups, each in its own
+  namespace) and the imports (19100 and up). They stay **outside the clients' dynamic port
   range** (`min_dynamic_port` to `max_dynamic_port`, 20000 to 32000 by
   default), because the injected sidecars listen on a dynamic port in the
   same network namespace. The module refuses local ports in 20000-32000. On
@@ -355,9 +358,19 @@ set them (`docker.io/envoyproxy/envoy:v1.40.1`, `info`). `envoy_image` and
 import with a plain TCP connection every 10 seconds (2 failures take it
 out, 1 success brings it back). A link goes only to a gateway that passes:
 there is no panic mode, so when every gateway fails, a new link fails at
-once instead of trying failing gateways. A link whose gateway refuses the
-connection or the TLS handshake tries another one (at most three
-attempts). The check does not use TLS, because a TLS check would pass the
+once instead of trying failing gateways. Every address a DNS name of
+`addresses` resolves to is a gateway of its own, with its own check.
+
+**Attempts.** A link whose gateway refuses the connection or the TLS
+handshake is attempted again, on the next gateway in round-robin order
+among those that pass the check. The number of attempts per link: with IP
+addresses only, one per address, at most three (one address: no second
+attempt); when any address is a DNS name, three, because a name may
+resolve to several gateways. With fewer passing gateways than attempts, an
+attempt may go to a gateway already tried. When the attempts run out, the
+link is closed and the client sees its connection close.
+
+The check does not use TLS, because a TLS check would pass the
 gateway and open a connection to the exported service each time. So **a
 gateway with a wrong certificate or CA bundle passes the check**; it shows
 only when a client connects: the link fails, and the outbound Envoy logs
@@ -379,8 +392,9 @@ its outbound group, per instance.
 
 With `metrics_enabled = true` each link Envoy has:
 
-- its admin interface on `127.0.0.1` and the dynamic port `envoy_admin`
-  only, inside the group's network namespace;
+- its admin interface on `127.0.0.1` and the local port
+  `local_port_base + 91` (19091) only, inside the group's network
+  namespace: not a port of the group, so not published on the node;
 - a listener on the port `metrics` (dynamic, or `metrics_port` for the
   inbound group and `metrics_port + 1` for the outbound group, on the
   default network of the node) whose only route forwards
@@ -448,11 +462,11 @@ that collide are refused with a message.
 - `export_chains`: one entry per export and peer: the SNI name, the peer,
   its CA file, the local port.
 - `import_routes`: one entry per import: the local name and port, the SNI
-  name, the gateway addresses, the peer's CA file.
+  name, the gateway addresses, the peer's CA file, the connection attempts
+  of a link.
 - `peer_trust_domain`, `peer_spiffe_outbound`, `peer_spiffe_inbound`: per
   peer, the trust domain and the identities this region admits and
   verifies.
-
 - `peer_ca_variable`: the path of the Variable with the CA bundles.
 
 For review (`rigger module render`) and the module's tests only: the Envoy
@@ -470,4 +484,9 @@ certificate) and `peer_ca_secrets` (the SDS file of each peer's bundle).
 - `norca alloc logs <alloc> link`: the link Envoy; a peer's certificate
   error shows there (`verify cert failed`).
 - `norca var get -namespace <namespace> nomad/jobs/region-link`: the peers'
-  CA bundles the link tasks use, one item per peer.
+  CA bundles the link tasks use, one item per peer. The Variable belongs to
+  the release: a hand edit that drops a peer's item leaves that peer's CA
+  template without data, so the file keeps its last bundle in a running
+  task, and a task that starts (a new or a restarted allocation) waits for
+  the item and does not start. Applying the release again restores the
+  Variable.

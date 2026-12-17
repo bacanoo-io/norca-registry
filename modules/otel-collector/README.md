@@ -293,7 +293,7 @@ exports fail until the collector restarted.
 | `nats_metrics_enabled`, `nats_metrics_service` | `true`, `nats-metrics` | |
 | `forgejo_metrics_enabled`, `forgejo_service`, `forgejo_metrics_secret_path`, `forgejo_tls_server_name` | `true`, `forgejo`, `forgejo/metrics`, `forgejo.internal` | |
 | `consul_metrics_enabled`, `consul_metrics_service`, `consul_metrics_secret_path` | `true`, `consul-metrics`, `consul/metrics` | |
-| `region_link_metrics_services` | `[]` | e.g. `["region-link-metrics", "region-link-out-metrics"]` |
+| `region_link_metrics_services` | `[]` | e.g. `["region-link-metrics", "region-link-out-metrics"]`; not a fixed job name (`otel-collector`, `norca`, `nats`, `forgejo`, `consul`) nor a service of another source |
 | `postgres_metrics_enabled`, `postgres_service`, `postgres_user`, `postgres_secret_path`, `postgres_tls` | `true`, `postgres`, `monitoring`, `postgres/monitoring`, `none` | |
 | `self_metrics_enabled` | `true` | |
 

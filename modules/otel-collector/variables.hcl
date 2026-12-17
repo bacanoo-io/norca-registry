@@ -464,3 +464,16 @@ rule "something_to_collect" {
   condition     = var.otlp_enabled || var.hostmetrics_enabled || var.self_metrics_enabled || var.nomad_metrics_enabled || var.nomad_otlp_enabled
   error_message = "enable at least one of otlp_enabled, hostmetrics_enabled, self_metrics_enabled, nomad_metrics_enabled, nomad_otlp_enabled."
 }
+
+# A region link service is a scrape job of its own, named after the
+# service: not the name of a fixed job, and not a service another source
+# scrapes.
+rule "region_link_metrics_services_distinct" {
+  condition = alltrue([
+    for s in var.region_link_metrics_services : !contains(concat(
+      ["otel-collector", "norca", "nats", "forgejo", "consul"],
+      [var.nats_metrics_service, var.forgejo_service, var.consul_metrics_service, var.postgres_service, var.openobserve_service],
+    ), s)
+  ])
+  error_message = "region_link_metrics_services names a fixed scrape job (otel-collector, norca, nats, forgejo, consul) or a service of another source (nats_metrics_service, forgejo_service, consul_metrics_service, postgres_service, openobserve_service): each region link service must be another service."
+}

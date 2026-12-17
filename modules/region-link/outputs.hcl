@@ -8,7 +8,7 @@ output "export_chains" {
 
 output "import_routes" {
   value       = local.import_routes
-  description = "One route per import: the peer region, the service it exports, the local service name, its local port, the SNI name (<service>.<this region>.<peer>.link), the peer's link gateway addresses and CA file."
+  description = "One route per import: the peer region, the service it exports, the local service name, its local port, the SNI name (<service>.<this region>.<peer>.link), the peer's link gateway addresses and CA file, and the connection attempts of a link (one per address, at most three; three when an address is a DNS name)."
 }
 
 output "peer_trust_domain" {

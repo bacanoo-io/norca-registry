@@ -149,7 +149,7 @@ variable "host_network" {
 }
 
 variable "local_port_base" {
-  description = "First of the local ports inside the groups' network namespaces, never published on the node: the inbound mesh service on local_port_base, the exports on local_port_base + 1 + their index, the outbound app service on local_port_base + 90, the imports on local_port_base + 100 + their index. The range stays out of the dynamic port range of the clients (min_dynamic_port to max_dynamic_port, 20000 to 32000 by default): the injected sidecars listen on a dynamic port in the same network namespace."
+  description = "First of the local ports inside the groups' network namespaces, never published on the node: the inbound mesh service on local_port_base, the exports on local_port_base + 1 + their index, the outbound app service on local_port_base + 90, with metrics_enabled the Envoy admin interfaces on local_port_base + 91 (127.0.0.1), the imports on local_port_base + 100 + their index. The range stays out of the dynamic port range of the clients (min_dynamic_port to max_dynamic_port, 20000 to 32000 by default): the injected sidecars listen on a dynamic port in the same network namespace."
   type        = number
   default     = 19000
 
@@ -403,7 +403,7 @@ variable "envoy_resources" {
 }
 
 variable "metrics_enabled" {
-  description = "Expose the Prometheus statistics of the link Envoys: GET /stats/prometheus only, on the port metrics of each group, registered with the tag metrics as the service <service_name>-metrics (inbound group) and <outbound_service>-metrics (outbound group). The admin interface of each Envoy listens on 127.0.0.1 only."
+  description = "Expose the Prometheus statistics of the link Envoys: GET /stats/prometheus only, on the port metrics of each group, registered with the tag metrics as the service <service_name>-metrics (inbound group) and <outbound_service>-metrics (outbound group). The admin interface of each Envoy listens on 127.0.0.1 and the local port local_port_base + 91 only, never published."
   type        = bool
   default     = false
 

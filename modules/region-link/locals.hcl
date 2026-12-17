@@ -47,8 +47,12 @@ locals {
   }
 
   # The local ports, inside the groups' network namespaces only.
-  inbound_mesh_port    = var.local_port_base
-  outbound_app_port    = var.local_port_base + 90
+  inbound_mesh_port = var.local_port_base
+  outbound_app_port = var.local_port_base + 90
+  # With metrics_enabled, the admin interface of each link Envoy, on
+  # 127.0.0.1 in its group's network namespace: the same number in both
+  # groups, never a port of the group, never published.
+  envoy_admin_port     = var.local_port_base + 91
   export_upstream_port = { for i, e in var.exports : e.name => var.local_port_base + 1 + i }
 
   # The SNI of a link names the export, the caller and the receiver:
@@ -78,6 +82,12 @@ locals {
       sni        = "${im.service}.${local.region}.${lower(im.peer)}.link"
       addresses  = im.addresses
       ca_file    = local.peer_ca_file[im.peer]
+      # The connection attempts of a link: one per gateway address, at most
+      # three; three when an address is a DNS name, which may resolve to
+      # several gateways.
+      connect_attempts = anytrue([
+        for a in im.addresses : !can(regex("^(\\[[0-9A-Fa-f:.]+\\]|[0-9]{1,3}(\\.[0-9]{1,3}){3}):[0-9]+$", a))
+      ]) ? 3 : min(length(im.addresses), 3)
     }
   ]
 
@@ -139,7 +149,14 @@ locals {
         validation_context_sds_secret_config = {
           name = "peer-ca-${p}"
           sds_config = {
-            path_config_source   = { path = "${local.envoy_dir}/peer-ca-${p}.json" }
+            path_config_source = {
+              path = "${local.envoy_dir}/peer-ca-${p}.json"
+              # A secret Envoy refused (an empty bundle: the peer's item
+              # missing from the Variable) is read again when a bundle
+              # comes; the secret's own watched_directory works only once
+              # Envoy has taken it.
+              watched_directory = { path = "${local.task_dir}/peers" }
+            }
             resource_api_version = "V3"
           }
         }
@@ -187,12 +204,13 @@ locals {
   # With metrics_enabled, each link Envoy has its admin interface on
   # 127.0.0.1 only, and a listener on the port metrics that forwards
   # GET /stats/prometheus, and nothing else, to it: the admin interface's
-  # other endpoints (/quitquitquit, /logging, ...) stay out of reach. Both
-  # ports are ports of the group: the admin port is dynamic, so it is never
-  # a port another listener of the network namespace takes.
+  # other endpoints (/quitquitquit, /logging, ...) stay out of reach. The
+  # admin port is a local port (envoy_admin_port), not a port of the group:
+  # a port of a bridge group gets a port on the node, which would publish
+  # nothing but still take a node port.
   envoy_admin = {
     for k, v in {
-      admin = { address = { socket_address = { address = "127.0.0.1", port_value = runtime_env("NORCA_PORT_envoy_admin") } } }
+      admin = { address = { socket_address = { address = "127.0.0.1", port_value = local.envoy_admin_port } } }
     } : k => v if var.metrics_enabled
   }
 
@@ -235,7 +253,7 @@ locals {
       cluster_name = "norca_envoy_admin"
       endpoints = [{
         lb_endpoints = [{
-          endpoint = { address = { socket_address = { address = "127.0.0.1", port_value = runtime_env("NORCA_PORT_envoy_admin") } } }
+          endpoint = { address = { socket_address = { address = "127.0.0.1", port_value = local.envoy_admin_port } } }
         }]
       }]
     }
@@ -334,7 +352,7 @@ locals {
                 idle_timeout = local.link_idle_timeout
                 # A gateway that refuses the connection or the handshake
                 # between two health checks: the link tries another one.
-                max_connect_attempts = min(length(r.addresses), 3)
+                max_connect_attempts = r.connect_attempts
               }
             }]
           }]
@@ -408,11 +426,10 @@ locals {
 # writes both from one group block, with one link task.
 locals {
   # The ports of a group on the node. With metrics_enabled: the metrics
-  # listener (dynamic, or metrics_port for the inbound group and
-  # metrics_port + 1 for the outbound group) and the admin interface
-  # (dynamic; its host port leads nowhere, Envoy listens on 127.0.0.1).
-  # They are on the default network of the node, where the collector of the
-  # node scrapes them; host_network is the link port's only.
+  # listener only (dynamic, or metrics_port for the inbound group and
+  # metrics_port + 1 for the outbound group), on the default network of the
+  # node, where the collector of the node scrapes it; host_network is the
+  # link port's only. The admin interface is a local port.
   metrics_ports = {
     for d in ["inbound", "outbound"] : d => var.metrics_enabled ? {
       metrics = {
@@ -420,7 +437,6 @@ locals {
         to           = null
         host_network = null
       }
-      envoy_admin = { static = null, to = null, host_network = null }
     } : {}
   }
 

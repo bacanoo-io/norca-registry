@@ -812,9 +812,9 @@ test "one chain per export and peer" {
       for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains :
       fc.transport_socket.typed_config.common_tls_context.combined_validation_context.validation_context_sds_secret_config
       ] == [
-      { name = "peer-ca-us", sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/peer-ca-us.json" }, resource_api_version = "V3" } },
-      { name = "peer-ca-ap", sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/peer-ca-ap.json" }, resource_api_version = "V3" } },
-      { name = "peer-ca-us", sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/peer-ca-us.json" }, resource_api_version = "V3" } },
+      { name = "peer-ca-us", sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/peer-ca-us.json", watched_directory = { path = "${runtime_env("NORCA_TASK_DIR")}/peers" } }, resource_api_version = "V3" } },
+      { name = "peer-ca-ap", sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/peer-ca-ap.json", watched_directory = { path = "${runtime_env("NORCA_TASK_DIR")}/peers" } }, resource_api_version = "V3" } },
+      { name = "peer-ca-us", sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/peer-ca-us.json", watched_directory = { path = "${runtime_env("NORCA_TASK_DIR")}/peers" } }, resource_api_version = "V3" } },
     ]
     error_message = "each chain trusts its peer's CA bundle only, through the peer's SDS file"
   }
@@ -1521,16 +1521,16 @@ test "metrics in both groups" {
 
   assert {
     condition = (
-      keys(resource.job["region-link"].group.inbound.network.port) == ["envoy_admin", "link", "metrics"] &&
-      keys(resource.job["region-link"].group.outbound.network.port) == ["envoy_admin", "metrics"]
+      keys(resource.job["region-link"].group.inbound.network.port) == ["link", "metrics"] &&
+      keys(resource.job["region-link"].group.outbound.network.port) == ["metrics"]
     )
-    error_message = "each group has the ports metrics and envoy_admin; the inbound group also the link port"
+    error_message = "each group has the port metrics, the inbound group also the link port; the admin interface is not a port of the group"
   }
 
   assert {
     condition = alltrue(flatten([
       for g in ["inbound", "outbound"] : [
-        for k in ["metrics", "envoy_admin"] :
+        for k in ["metrics"] :
         [
           resource.job["region-link"].group[g].network.port[k].static == null,
           resource.job["region-link"].group[g].network.port[k].to == null,
@@ -1538,7 +1538,7 @@ test "metrics in both groups" {
         ]
       ]
     ]))
-    error_message = "the metrics and admin ports are dynamic, on the default network of the node"
+    error_message = "the metrics ports are dynamic, on the default network of the node"
   }
 
   assert {
@@ -1579,10 +1579,10 @@ test "the admin interface listens on 127.0.0.1 only" {
 
   assert {
     condition = (
-      output.inbound_envoy_config.admin == { address = { socket_address = { address = "127.0.0.1", port_value = runtime_env("NORCA_PORT_envoy_admin") } } } &&
-      output.outbound_envoy_config.admin == { address = { socket_address = { address = "127.0.0.1", port_value = runtime_env("NORCA_PORT_envoy_admin") } } }
+      output.inbound_envoy_config.admin == { address = { socket_address = { address = "127.0.0.1", port_value = 19091 } } } &&
+      output.outbound_envoy_config.admin == { address = { socket_address = { address = "127.0.0.1", port_value = 19091 } } }
     )
-    error_message = "the admin interface of each Envoy is on 127.0.0.1 and the port envoy_admin"
+    error_message = "the admin interface of each Envoy is on 127.0.0.1 and the local port local_port_base + 91"
   }
 
   assert {
@@ -1595,7 +1595,7 @@ test "the admin interface listens on 127.0.0.1 only" {
         load_assignment = {
           cluster_name = "norca_envoy_admin"
           endpoints = [{
-            lb_endpoints = [{ endpoint = { address = { socket_address = { address = "127.0.0.1", port_value = runtime_env("NORCA_PORT_envoy_admin") } } } }]
+            lb_endpoints = [{ endpoint = { address = { socket_address = { address = "127.0.0.1", port_value = 19091 } } } }]
           }]
         }
       }]
@@ -1671,10 +1671,10 @@ test "static metrics ports" {
       resource.job["region-link"].group.outbound.network.port.metrics.static == 9103 &&
       resource.job["region-link"].group.inbound.network.port.metrics.to == null &&
       resource.job["region-link"].group.outbound.network.port.metrics.to == null &&
-      resource.job["region-link"].group.inbound.network.port.envoy_admin.static == null &&
-      resource.job["region-link"].group.outbound.network.port.envoy_admin.static == null
+      keys(resource.job["region-link"].group.inbound.network.port) == ["link", "metrics"] &&
+      keys(resource.job["region-link"].group.outbound.network.port) == ["metrics"]
     )
-    error_message = "the inbound metrics listener is on metrics_port, the outbound one on metrics_port + 1; the admin ports stay dynamic"
+    error_message = "the inbound metrics listener is on metrics_port, the outbound one on metrics_port + 1; no other port"
   }
 }
 
@@ -1908,4 +1908,89 @@ test "a static metrics port in the dynamic port range on a host network is refus
   }
 
   expect_error = "metrics_port and metrics_port + 1 (the outbound group's) are in 20000-32000"
+}
+
+test "the admin interface follows local_port_base" {
+  values = {
+    metrics_enabled = true
+    local_port_base = 12000
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition = alltrue([
+      for cfg in [output.inbound_envoy_config, output.outbound_envoy_config] :
+      cfg.admin.address.socket_address.port_value == 12091 &&
+      [for c in cfg.static_resources.clusters : c.load_assignment.endpoints[0].lb_endpoints[0].endpoint.address.socket_address.port_value if c.name == "norca_envoy_admin"] == [12091]
+    ])
+    error_message = "the admin interface and the cluster of the metrics listener are on local_port_base + 91"
+  }
+
+  assert {
+    condition = !contains(concat(
+      [output.import_routes[0].port],
+      [for c in output.export_chains : c.upstream_port],
+      [for s in resource.job["region-link"].group.inbound.service[1].mtls.upstream : s.local_port],
+    ), 12091)
+    error_message = "the admin port is no local port of an export or an import"
+  }
+}
+
+test "a static metrics port on the admin port is refused" {
+  values = {
+    metrics_enabled = true
+    metrics_port    = 19091
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  expect_error = "metrics_port or metrics_port + 1 is one of the local ports"
+}
+
+test "a link port on the admin port is refused" {
+  values = {
+    port    = 19091
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  expect_error = "port is one of the local ports"
+}
+
+test "an import of IP addresses tries each gateway, at most three" {
+  values = {
+    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports = [
+      { peer = "us", service = "a", addresses = ["192.0.2.10:8443"] },
+      { peer = "us", service = "b", addresses = ["192.0.2.10:8443", "[2001:db8::1]:8443"] },
+      { peer = "us", service = "c", addresses = ["192.0.2.10:8443", "192.0.2.11:8443", "192.0.2.12:8443", "192.0.2.13:8443"] },
+    ]
+  }
+
+  assert {
+    condition = [
+      for l in output.outbound_envoy_config.static_resources.listeners : l.filter_chains[0].filters[0].typed_config.max_connect_attempts
+    ] == [1, 2, 3]
+    error_message = "one attempt per gateway address, at most three"
+  }
+}
+
+test "an import with a DNS name tries three times" {
+  values = {
+    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports = [
+      { peer = "us", service = "a", addresses = ["gw.us.example:8443"] },
+      { peer = "us", service = "b", addresses = ["192.0.2.10:8443", "gw.us.example:8443"] },
+      { peer = "us", service = "c", addresses = ["10.0.0.1.example:8443"] },
+    ]
+  }
+
+  assert {
+    condition = [
+      for l in output.outbound_envoy_config.static_resources.listeners : l.filter_chains[0].filters[0].typed_config.max_connect_attempts
+    ] == [3, 3, 3]
+    error_message = "a DNS name may resolve to several gateways: three attempts"
+  }
 }

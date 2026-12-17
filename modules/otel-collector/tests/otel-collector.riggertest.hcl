@@ -75,3 +75,36 @@ test "a region link service twice is refused" {
 
   expect_error = "region_link_metrics_services"
 }
+
+test "a region link service named as a fixed job is refused" {
+  values = {
+    region_link_metrics_services = ["region-link-metrics", "norca"]
+  }
+
+  expect_error = "region_link_metrics_services names a fixed scrape job"
+}
+
+test "a region link service named otel-collector is refused" {
+  values = {
+    region_link_metrics_services = ["otel-collector"]
+  }
+
+  expect_error = "region_link_metrics_services names a fixed scrape job"
+}
+
+test "a region link service that is another source's service is refused" {
+  values = {
+    region_link_metrics_services = ["nats-metrics"]
+  }
+
+  expect_error = "region_link_metrics_services names a fixed scrape job"
+}
+
+test "a region link service equal to a configured service is refused" {
+  values = {
+    consul_metrics_service       = "links-metrics"
+    region_link_metrics_services = ["links-metrics"]
+  }
+
+  expect_error = "or a service of another source"
+}
