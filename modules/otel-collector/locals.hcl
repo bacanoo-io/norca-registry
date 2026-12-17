@@ -31,7 +31,7 @@ locals {
 # The configuration of the collector, line by line (a template of the task:
 # {{ }} is consul-template, ${env:...} the collector's environment).
 locals {
-  sd_any = length(var.discovery_namespaces) > 0 && (var.nats_metrics_enabled || var.forgejo_metrics_enabled || var.consul_metrics_enabled)
+  sd_any = length(var.discovery_namespaces) > 0 && (var.nats_metrics_enabled || var.forgejo_metrics_enabled || var.consul_metrics_enabled || length(var.region_link_metrics_services) > 0)
 
   # The agent's Prometheus output is scraped unless the agent pushes OTLP.
   agent_scrape = var.nomad_metrics_enabled && !var.nomad_otlp_enabled
@@ -62,7 +62,7 @@ locals {
 
   # Relabeling of a discovery scrape job by its service: the service, the
   # instances on this node only, and the Norca labels.
-  sd_relabel = { for s in [var.nats_metrics_service, var.forgejo_service, var.consul_metrics_service] : s => [
+  sd_relabel = { for s in concat([var.nats_metrics_service, var.forgejo_service, var.consul_metrics_service], var.region_link_metrics_services) : s => [
     "          relabel_configs:",
     "            - source_labels: [__meta_nomad_service]",
     "              regex: ${jsonencode(s)}",
@@ -142,6 +142,15 @@ locals {
         "              replacement: 127.0.0.1:$$1",
       ],
     ) : [],
+    # The Envoy statistics of the region links on this node, one job per
+    # service (the inbound and the outbound group each have one).
+    local.sd_any ? flatten([for s in var.region_link_metrics_services : concat(
+      [
+        "        - job_name: ${jsonencode(s)}",
+        "          metrics_path: /stats/prometheus",
+      ],
+      local.sd, local.sd_relabel[s][0],
+    )]) : [],
   )
 
   receivers = concat(

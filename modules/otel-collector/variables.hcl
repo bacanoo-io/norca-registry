@@ -359,6 +359,19 @@ variable "consul_metrics_secret_path" {
   }
 }
 
+variable "region_link_metrics_services" {
+  description = "Services of the Envoy statistics of region links (metrics_enabled of the region-link module: <service_name>-metrics of its inbound group, <outbound_service>-metrics of its outbound group, region-link-metrics and region-link-out-metrics by default), each scraped on the node as a job of its own: /stats/prometheus. Empty (default): none."
+  type        = list(string)
+  default     = []
+
+  validation {
+    unique = true
+    item {
+      pattern = "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$"
+    }
+  }
+}
+
 variable "postgres_metrics_enabled" {
   description = "PostgreSQL statistics with the postgresql receiver for the instances of postgres_service on the node (the postgres module, in the namespace of this job), as the monitoring role of postgres_secret_path."
   type        = bool

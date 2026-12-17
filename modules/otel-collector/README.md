@@ -11,7 +11,8 @@ every node of a Norca cluster (a system job), shipping to
 
 - **metrics of the node and the platform**, on by default: the host, the
   Norca agent, and the NATS, Forgejo, Consul and PostgreSQL
-  instances of the node, found through the native catalog;
+  instances of the node, found through the native catalog, and the link
+  Envoys of the region-link module when named;
 - the **Norca agent** either scraped (its Prometheus output, the default) or,
   in the **OTLP mode** (`nomad_otlp_enabled`), pushing OTLP to the collector
   on `127.0.0.1:4317`;
@@ -144,6 +145,7 @@ the catalog are filtered by the node ID of the instance
 | RustFS | (rustfs module: `metrics_enabled`) | RustFS 1.0.1 has no Prometheus endpoint; it **pushes** OTLP/HTTP to the OTLP receiver of the collector of its node | `otlp_enabled` (on) |
 | Forgejo | `forgejo_metrics_enabled` (on) | service `forgejo` with the tag `metrics` (`metrics_enabled` of the forgejo module): `/metrics` with `Authorization: Bearer` from the secret `forgejo/metrics` (item `token`, optional); HTTPS for instances tagged `https` (`forgejo_tls_server_name`) | |
 | Consul | `consul_metrics_enabled` (on) | service `consul-metrics` (`metrics_enabled` of the consul module): `127.0.0.1:<port>/v1/agent/metrics?format=prometheus` with the token of the secret `consul/metrics` (`agent:read`, optional) | |
+| Region links | `region_link_metrics_services` (`[]`, off) | each service of the list, one job per service (`region-link-metrics` and `region-link-out-metrics` for the two groups of the [region-link module](../region-link/README.md) with `metrics_enabled`): Envoy's `/stats/prometheus`, the only path its metrics listener serves | |
 | PostgreSQL | `postgres_metrics_enabled` (on) | `postgresql` receiver (OpenObserve's documented way) for every instance of the catalog service `postgres` on the node, as the role `monitoring` (`pg_monitor`) with the password of `postgres/monitoring` (optional) | the monitoring role of the postgres module |
 | The collector | `self_metrics_enabled` (on) | its own metrics on `127.0.0.1` and a dynamic port | |
 
@@ -153,8 +155,8 @@ fails with an authentication error instead of holding up the collector.
 
 **Discovery** uses the Prometheus receiver's `nomad_sd_configs` against the
 local agent (`nomad_address`), one per namespace of `discovery_namespaces`
-(`["default"]`; add the namespaces of your NATS, Forgejo and Consul
-jobs), authenticated with the collector's workload identity (`identity { file
+(`["default"]`; add the namespaces of your NATS, Forgejo, Consul and
+region-link jobs), authenticated with the collector's workload identity (`identity { file
 = true }`, the file `secrets/norca_token`, sent as `Authorization: Bearer`; a workload identity may read the
 service registrations of any namespace). PostgreSQL is found with
 `nomadService` in the template of the configuration, which sees only the
@@ -291,6 +293,7 @@ exports fail until the collector restarted.
 | `nats_metrics_enabled`, `nats_metrics_service` | `true`, `nats-metrics` | |
 | `forgejo_metrics_enabled`, `forgejo_service`, `forgejo_metrics_secret_path`, `forgejo_tls_server_name` | `true`, `forgejo`, `forgejo/metrics`, `forgejo.internal` | |
 | `consul_metrics_enabled`, `consul_metrics_service`, `consul_metrics_secret_path` | `true`, `consul-metrics`, `consul/metrics` | |
+| `region_link_metrics_services` | `[]` | e.g. `["region-link-metrics", "region-link-out-metrics"]` |
 | `postgres_metrics_enabled`, `postgres_service`, `postgres_user`, `postgres_secret_path`, `postgres_tls` | `true`, `postgres`, `monitoring`, `postgres/monitoring`, `none` | |
 | `self_metrics_enabled` | `true` | |
 
@@ -339,3 +342,10 @@ of the agent configuration. Without the new variables the rendered job is the
 one of 0.1.3.
 
 Version 0.3.0 adds the outputs `otlp_grpc_ref` and `otlp_http_ref` (null without OTLP): a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.
+
+Version 0.4.0 no longer scrapes the gateways of the mtls-gateway module, which
+is gone.
+
+Version 0.4.1 adds `region_link_metrics_services`: the Envoy statistics of
+the region-link module, one scrape job per service. Empty by default, so
+without it the rendered job is the one of 0.4.0.

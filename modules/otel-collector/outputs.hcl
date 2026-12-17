@@ -26,6 +26,7 @@ output "notes" {
       var.nats_metrics_enabled ? [" ${var.nats_metrics_service}"] : [],
       var.forgejo_metrics_enabled ? [" ${var.forgejo_service} (tag metrics)"] : [],
       var.consul_metrics_enabled ? [" ${var.consul_metrics_service}"] : [],
+      [for s in var.region_link_metrics_services : " ${s}"],
     ))] : [],
     var.postgres_metrics_enabled ? ["  PostgreSQL: service ${var.postgres_service} in the namespace of the job, role ${var.postgres_user}"] : [],
     var.otlp_enabled ? ["  OTLP of the applications: <node address>:${var.otlp_grpc_port} (gRPC), :${var.otlp_http_port} (HTTP)"] : [],
