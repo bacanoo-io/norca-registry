@@ -33,7 +33,7 @@ test "two imports with one local name are refused" {
     ]
   }
 
-  expect_error = "two imports have the same local_name"
+  expect_error = "two imports have the same local_name (an empty local_name is <lower-case peer>-<service>)"
 }
 
 test "a name that is not a SPIFFE segment is refused" {
@@ -110,6 +110,30 @@ test "a group named .. is refused" {
   }
 
   expect_error = "var.peers[\"us\"].inbound_group is \"..\", which does not match"
+}
+
+test "an outbound group named .. is refused" {
+  values = {
+    peers = { ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", outbound_group = ".." } }
+  }
+
+  expect_error = "var.peers[\"ap\"].outbound_group is \"..\", which does not match"
+}
+
+test "a trust domain named . is refused" {
+  values = {
+    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", trust_domain = "." } }
+  }
+
+  expect_error = "var.peers[\"us\"].trust_domain is \".\", which does not match"
+}
+
+test "a trust domain named .. is refused" {
+  values = {
+    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", trust_domain = ".." } }
+  }
+
+  expect_error = "var.peers[\"us\"].trust_domain is \"..\", which does not match"
 }
 
 test "segments with dots that are not . or .." {
@@ -199,13 +223,22 @@ test "an address with port 99999 is refused" {
 test "addresses with ports 1 to 65535" {
   values = {
     peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
-    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:1", "gw.us.example:65535", "[2001:db8::1]:8443"] }]
+    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:1", "gw.us.example:65535"] }]
   }
 
   assert {
-    condition     = length(output.import_routes[0].addresses) == 3
-    error_message = "ports 1 and 65535 and an IPv6 address are addresses"
+    condition     = length(output.import_routes[0].addresses) == 2
+    error_message = "ports 1 and 65535 are addresses"
   }
+}
+
+test "an IPv6 address is refused" {
+  values = {
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443", "[2001:db8::1]:8443"] }]
+  }
+
+  expect_error = "an address of an import is an IPv6 address: the link Envoys run in the IPv4-only bridge network of their group"
 }
 
 test "a default local name that is not a service name is refused" {
@@ -214,7 +247,7 @@ test "a default local name that is not a service name is refused" {
     imports = [{ peer = "us_east", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
-  expect_error = "the local_name of an import (<peer>-<service> when empty) is not a service name"
+  expect_error = "the local_name of an import (<lower-case peer>-<service> when empty) is not a service name"
 }
 
 test "a local name that is a service of the module is refused" {
@@ -744,7 +777,7 @@ test "the link task with an image and a log level" {
   values = {
     envoy_image     = "docker.io/envoyproxy/envoy:v1.40.1"
     envoy_log_level = "debug"
-    inbound_count   = 2
+    inbound_count   = 1
     distinct_hosts  = false
     peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
@@ -760,10 +793,49 @@ test "the link task with an image and a log level" {
 
   assert {
     condition = (
-      resource.job["region-link"].group.inbound.count == 2 &&
+      resource.job["region-link"].group.inbound.count == 1 &&
       length(resource.job["region-link"].group.inbound.constraint) == 0
     )
     error_message = "inbound_count instances, distinct_hosts off"
+  }
+}
+
+test "more inbound instances without distinct_hosts are refused" {
+  values = {
+    inbound_count  = 2
+    distinct_hosts = false
+    peers          = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports        = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  expect_error = "distinct_hosts = false with more than one instance of a group that has a static port"
+}
+
+test "more outbound instances with a static metrics port without distinct_hosts are refused" {
+  values = {
+    outbound_count  = 2
+    distinct_hosts  = false
+    metrics_enabled = true
+    metrics_port    = 9100
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  expect_error = "distinct_hosts = false with more than one instance of a group that has a static port"
+}
+
+test "an inbound_count without exports does not need distinct_hosts" {
+  values = {
+    inbound_count  = 2
+    outbound_count = 2
+    distinct_hosts = false
+    peers          = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports        = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition     = resource.job["region-link"].group.outbound.count == 2
+    error_message = "the outbound group has no static port: more instances without distinct_hosts"
   }
 }
 
@@ -1062,7 +1134,7 @@ test "an import goes to the peer gateway" {
     }
     imports = [
       { peer = "us", service = "db", addresses = ["192.0.2.10:8443", "gw2.us.example:9443"] },
-      { peer = "ap", service = "kv", local_name = "kv-asia", addresses = ["[2001:db8::1]:8443"] },
+      { peer = "ap", service = "kv", local_name = "kv-asia", addresses = ["198.51.100.7:8443"] },
     ]
   }
 
@@ -1085,12 +1157,17 @@ test "an import goes to the peer gateway" {
   }
 
   assert {
+    condition     = alltrue([for c in output.outbound_envoy_config.static_resources.clusters : c.dns_lookup_family == "V4_ONLY"])
+    error_message = "the bridge network is IPv4 only: a DNS name of a gateway resolves to its A records"
+  }
+
+  assert {
     condition = {
       for c in output.outbound_envoy_config.static_resources.clusters :
       c.name => [for e in c.load_assignment.endpoints[0].lb_endpoints : e.endpoint.address.socket_address]
       } == {
       import_us_db = [{ address = "192.0.2.10", port_value = 8443 }, { address = "gw2.us.example", port_value = 9443 }]
-      import_ap_kv = [{ address = "2001:db8::1", port_value = 8443 }]
+      import_ap_kv = [{ address = "198.51.100.7", port_value = 8443 }]
     }
     error_message = "the cluster of an import has every address of the import"
   }
@@ -1964,7 +2041,7 @@ test "an import of IP addresses tries each gateway, at most three" {
     peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     imports = [
       { peer = "us", service = "a", addresses = ["192.0.2.10:8443"] },
-      { peer = "us", service = "b", addresses = ["192.0.2.10:8443", "[2001:db8::1]:8443"] },
+      { peer = "us", service = "b", addresses = ["192.0.2.10:8443", "192.0.2.11:8443"] },
       { peer = "us", service = "c", addresses = ["192.0.2.10:8443", "192.0.2.11:8443", "192.0.2.12:8443", "192.0.2.13:8443"] },
     ]
   }

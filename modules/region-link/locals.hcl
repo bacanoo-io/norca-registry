@@ -86,7 +86,7 @@ locals {
       # three; three when an address is a DNS name, which may resolve to
       # several gateways.
       connect_attempts = anytrue([
-        for a in im.addresses : !can(regex("^(\\[[0-9A-Fa-f:.]+\\]|[0-9]{1,3}(\\.[0-9]{1,3}){3}):[0-9]+$", a))
+        for a in im.addresses : !can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}:[0-9]+$", a))
       ]) ? 3 : min(length(im.addresses), 3)
     }
   ]
@@ -274,6 +274,8 @@ locals {
     }
     static_resources = {
       listeners = concat([{
+        # IPv4: the group's bridge network has no IPv6, and the node's link
+        # port maps to this listener over IPv4 only.
         name    = "link"
         address = { socket_address = { address = "0.0.0.0", port_value = var.port } }
         listener_filters = [{
@@ -360,18 +362,21 @@ locals {
       ], local.envoy_metrics_listeners)
       clusters = concat([
         for r in local.import_routes : {
+          # The bridge network is IPv4 only: a name's AAAA records would be
+          # gateways no link reaches (the rule addresses_ipv4 refuses IPv6
+          # addresses).
           name              = "import_${r.peer}_${r.service}"
           type              = "STRICT_DNS"
-          dns_lookup_family = "V4_PREFERRED"
+          dns_lookup_family = "V4_ONLY"
           connect_timeout   = "5s"
           load_assignment = {
             cluster_name = "import_${r.peer}_${r.service}"
             endpoints = [{
-              # host:port, an IPv6 host in brackets.
+              # host:port, the host an IPv4 address or a DNS name.
               lb_endpoints = [
                 for a in r.addresses : {
                   endpoint = { address = { socket_address = {
-                    address    = trim(regex_replace(a, ":[0-9]+$", ""), "[]")
+                    address    = regex_replace(a, ":[0-9]+$", "")
                     port_value = tonumber(regex(":([0-9]+)$", a)[0])
                   } } }
                 }

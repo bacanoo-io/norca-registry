@@ -106,7 +106,7 @@ variable "outbound_count" {
 }
 
 variable "distinct_hosts" {
-  description = "Place the instances of a group on different nodes. The inbound instances publish the same static link port."
+  description = "Place the instances of a group on different nodes. The inbound instances publish the same static link port, so two of them never share a node: with inbound_count above 1 (or a static metrics_port and a count above 1) it stays true."
   type        = bool
   default     = true
 
@@ -121,7 +121,7 @@ variable "distinct_hosts" {
 # ---------------------------------------------------------------------------
 
 variable "port" {
-  description = "The link port: the static port of the inbound group on its nodes, which the peer regions connect to (their imports' addresses). The only port the module publishes."
+  description = "The link port: the static port of the inbound group on its nodes, which the peer regions connect to (their imports' addresses) over IPv4. The only port of the module that the peer regions reach; the injected sidecars publish a dynamic port each, mesh mTLS only."
   type        = number
   default     = 8443
 
@@ -251,7 +251,7 @@ variable "exports" {
 }
 
 variable "imports" {
-  description = "Services of peer regions this region imports. peer: a key of peers; service: the name the peer exports it by; local_name: the local service the mesh clients reach it through, <peer>-<service> with the peer in lower case when empty; addresses: the peer's link gateways, host:port each (the peer's link port)."
+  description = "Services of peer regions this region imports. peer: a key of peers; service: the name the peer exports it by; local_name: the local service the mesh clients reach it through, <peer>-<service> with the peer in lower case when empty; addresses: the peer's link gateways, host:port each (the peer's link port), the host an IPv4 address or a DNS name with an A record: the links go over IPv4."
   type = list(object({
     peer       = string
     service    = string
@@ -311,7 +311,7 @@ variable "peers" {
         min_length = 1
       }
       attribute "trust_domain" {
-        pattern = "^([a-z0-9._-]+)?$"
+        pattern = "^([a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*)?$"
       }
       attribute "namespace" {
         pattern = "^[a-zA-Z0-9-]{1,128}$"
@@ -477,7 +477,7 @@ rule "ca_bundles_hold_certificates" {
 rule "import_local_names_unique" {
   # Same default as import_local_names_are_services, services_distinct and local.import_routes.
   condition     = length(distinct([for i in var.imports : i.local_name != "" ? i.local_name : "${lower(i.peer)}-${i.service}"])) == length(var.imports)
-  error_message = "two imports have the same local_name (an empty local_name is <peer>-<service>): each import is its own local service."
+  error_message = "two imports have the same local_name (an empty local_name is <lower-case peer>-<service>): each import is its own local service."
 }
 
 # The Envoy cluster of an import is named by its peer and service; one
@@ -487,12 +487,21 @@ rule "imports_distinct" {
   error_message = "two imports name one service of one peer: import it once, under one local_name."
 }
 
+# The groups run in Norca's bridge network, which is IPv4 only: the link
+# Envoys have no IPv6 address or route, so an IPv6 gateway is never
+# reached. The pattern of addresses still reads [v6]:port so that this rule
+# says why.
+rule "addresses_ipv4" {
+  condition     = alltrue(flatten([for i in var.imports : [for a in i.addresses : !can(regex("^\\[", a))]]))
+  error_message = "an address of an import is an IPv6 address: the link Envoys run in the IPv4-only bridge network of their group, so the links go over IPv4. Give the gateway's IPv4 address or a DNS name with an A record."
+}
+
 rule "import_local_names_are_services" {
   # Same default as import_local_names_unique, services_distinct and local.import_routes.
   condition = alltrue([
     for i in var.imports : can(regex("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$", i.local_name != "" ? i.local_name : "${lower(i.peer)}-${i.service}"))
   ])
-  error_message = "the local_name of an import (<peer>-<service> when empty) is not a service name: letters, digits and -, at most 63 characters. Give local_name for a peer whose name has . or _."
+  error_message = "the local_name of an import (<lower-case peer>-<service> when empty) is not a service name: letters, digits and -, at most 63 characters. Give local_name for a peer whose name has . or _."
 }
 
 # The services of the module, the metrics services with metrics_enabled,
@@ -547,6 +556,17 @@ rule "local_ports_not_dynamic" {
 rule "link_port_not_dynamic_on_host_network" {
   condition     = var.host_network == "" || var.port < 20000 || var.port > 32000
   error_message = "with host_network, port is in 20000-32000, the default dynamic port range of the clients, where a dynamic port of the default network can have the same number in the group's network namespace: choose a link port below 20000 or above 32000."
+}
+
+# Two instances of a group with a static port never share a node: the
+# second finds the port taken. distinct_hosts = false would not place them
+# together, only leave them unplaced when no other node is left.
+rule "distinct_hosts_with_static_ports" {
+  condition = var.distinct_hosts || (
+    (length(var.exports) == 0 || var.inbound_count == 1) &&
+    (length(var.imports) == 0 || var.outbound_count == 1 || !var.metrics_enabled || var.metrics_port == 0)
+  )
+  error_message = "distinct_hosts = false with more than one instance of a group that has a static port (the inbound group's link port; with a static metrics_port, either group's metrics port): two instances can't share a node's static port, so they are never placed on one node. Keep distinct_hosts = true, or run one instance."
 }
 
 rule "link_port_not_local" {
