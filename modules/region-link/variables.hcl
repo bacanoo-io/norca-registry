@@ -215,14 +215,17 @@ variable "outbound_service" {
 # ---------------------------------------------------------------------------
 
 variable "exports" {
-  description = "Local services this region exports. name: the name the peers import it by (lower case letters, digits and -); service: the local service; namespace: its namespace, the job's when empty; peers: the regions that may reach it, keys of peers."
+  description = "Local services this region exports. name: the name the peers import it by (lower case letters, digits and -); service: the local service; namespace: its namespace, the job's when empty; peers: the regions that may reach it; local_port: the export's local port inside the inbound group, local_port_base + 1 + its index when not given. A port that moves replaces the export's sidecar listener: add exports at the end, and before removing one that is not the last, pin local_port on the ones after it."
   type = list(object({
-    name      = string
-    service   = string
-    namespace = optional(string, "")
-    peers     = list(string)
+    name       = string
+    service    = string
+    namespace  = optional(string, "")
+    peers      = list(string)
+    local_port = optional(number)
   }))
-  default = []
+  # No default, [] for a region that only imports: a release links at least
+  # one service (the rule links_given), and Rigger installs a module whose
+  # every variable has a default with no values at all, which links nothing.
 
   ui {
     tab    = "links"
@@ -246,12 +249,15 @@ variable "exports" {
         min_items = 1
         unique    = true
       }
+      attribute "local_port" {
+        integer = true
+      }
     }
   }
 }
 
 variable "imports" {
-  description = "Services of peer regions this region imports. peer: a key of peers; service: the name the peer exports it by; local_name: the local service the mesh clients reach it through, <peer>-<service> with the peer in lower case when empty; addresses: the peer's link gateways, host:port each (the peer's link port), the host an IPv4 address or a DNS name with an A record: the links go over IPv4."
+  description = "Services of peer regions this region imports. peer: the peer region; service: the name the peer exports it by; local_name: the local service the mesh clients reach it through, <peer>-<service> with the peer in lower case when empty; addresses: the peer's link gateways, host:port each (the peer's link port), the host an IPv4 address or a DNS name with an A record: the links go over IPv4."
   type = list(object({
     peer       = string
     service    = string
@@ -283,36 +289,30 @@ variable "imports" {
 }
 
 variable "peers" {
-  description = "The peer regions by region name. ca_bundle: the PEM of the peer's mTLS roots (public; norca mtls roots -pem in that region); trust_domain: the peer's, by default Norca's default of its region name (lower case, other characters than a-z 0-9 . _ - as -, then .norca); namespace, job, inbound_group, outbound_group: where the peer runs its region-link release."
+  description = "Overrides of a peer region's link identity, by region name, for a peer whose region-link release is not the default one: namespace, job, inbound_group, outbound_group, where the peer runs it (default, region-link, inbound, outbound). The peer regions themselves follow from exports and imports; a peer's link identity is spiffe://<lower-case region>.link/ns/<namespace>/job/<job>/group/<group>, under the region link CA that every linked region trusts. ca_bundle and trust_domain of 0.1.0 are refused."
   type = map(object({
-    ca_bundle      = string
-    trust_domain   = optional(string, "")
+    # Refused (rules no_ca_bundle, no_trust_domain): written here so that a
+    # value of 0.1.0 is refused with a message, not dropped without one.
+    ca_bundle      = optional(string)
+    trust_domain   = optional(string)
     namespace      = optional(string, "default")
     job            = optional(string, "region-link")
     inbound_group  = optional(string, "inbound")
     outbound_group = optional(string, "outbound")
   }))
-  # No default: every export and import names a peer, and a release has at
-  # least one of them.
+  default = {}
 
   ui {
     tab   = "links"
     group = "Peers"
   }
 
-  # The key is a region name and a part of the SNI names, at most 63
-  # characters so that an SNI name stays under 255 bytes; the trust domain
-  # and the other names are segments of the peer's SPIFFE IDs, which are
-  # never "." or "..".
+  # The key is a region name (the rule region_names says what it may be);
+  # the other names are segments of the peer's SPIFFE IDs, which are never
+  # "." or "..".
   validation {
-    key_pattern = "^[A-Za-z0-9._-]{1,63}$"
+    key_pattern = "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
     item {
-      attribute "ca_bundle" {
-        min_length = 1
-      }
-      attribute "trust_domain" {
-        pattern = "^([a-z0-9._-]*[a-z0-9_-][a-z0-9._-]*)?$"
-      }
       attribute "namespace" {
         pattern = "^[a-zA-Z0-9-]{1,128}$"
       }
@@ -441,33 +441,66 @@ rule "links_given" {
   error_message = "exports and imports are both empty: a release links at least one service, as an export or an import."
 }
 
-rule "exports_peers_known" {
-  condition     = alltrue(flatten([for e in var.exports : [for p in e.peers : contains(keys(var.peers), p)]]))
-  error_message = "exports[].peers names a region which is not in peers: every peer of an export needs its CA bundle in peers."
+rule "no_ca_bundle" {
+  condition     = alltrue([for p in values(var.peers) : p.ca_bundle == null])
+  error_message = "ca_bundle is gone in 0.2.0: links trust the region link CA, which every linked region installs (the deployer's region_links, or norca mtls link-ca). Remove ca_bundle from peers."
 }
 
-rule "imports_peer_known" {
-  condition     = alltrue([for i in var.imports : contains(keys(var.peers), i.peer)])
-  error_message = "imports[].peer names a region which is not in peers: the peer of an import needs its CA bundle in peers."
+rule "no_trust_domain" {
+  condition     = alltrue([for p in values(var.peers) : p.trust_domain == null])
+  error_message = "trust_domain is gone in 0.2.0: a peer's link identity is under <lower-case region>.link, the trust domain of the region link CA. Remove trust_domain from peers."
 }
 
-# The SNI names hold the region names in lower case: two peers that differ
-# in case only would give two chains of one SNI name.
+# A peer region is the link trust domain <lower-case region>.link and a part
+# of the SNI names: one DNS label after lowering. A dot would put one
+# region's trust domain under another's name constraint, and Envoy refuses
+# a "_" under a name constraint. The own region has the same check
+# (region_name in locals.hcl), with the same words.
+rule "region_names" {
+  condition = alltrue([
+    for p in concat(flatten([for e in var.exports : e.peers]), [for i in var.imports : i.peer], keys(var.peers)) :
+    can(regex("^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$", p))
+  ])
+  error_message = "a peer region (in exports[].peers, imports[].peer or a key of peers) is not one DNS label of letters, digits and - (at most 63 characters, no - at either end): it is the link trust domain <region>.link of the region link CA, and a part of the SNI names."
+}
+
+# The SNI names and the link trust domains hold the region names in lower
+# case: two names that differ in case only are one region.
 rule "peers_distinct_in_lower_case" {
-  condition     = length(distinct([for p in keys(var.peers) : lower(p)])) == length(var.peers)
-  error_message = "two keys of peers differ in case only: the SNI names hold the region names in lower case."
+  condition = (
+    length(distinct([for p in keys(var.peers) : lower(p)])) == length(var.peers) &&
+    alltrue([for e in var.exports : length(distinct([for p in e.peers : lower(p)])) == length(e.peers)])
+  )
+  error_message = "two keys of peers, or two peers of an export, differ in case only: the SNI names and the link identities hold the region names in lower case."
 }
 
-# A region name of dots only gives empty SNI labels and a trust domain
-# without a name; the key_pattern can't also say so and keep its length.
-rule "peers_not_only_dots" {
-  condition     = alltrue([for p in keys(var.peers) : !can(regex("^\\.+$", p))])
-  error_message = "a key of peers is made of dots only, which is not a region name."
+# peers only overrides the identity of a region an export or an import
+# links with: a key no link names is a misspelt region.
+rule "peers_linked" {
+  condition = alltrue([
+    for p in keys(var.peers) : contains(
+      [for r in concat(flatten([for e in var.exports : e.peers]), [for i in var.imports : i.peer]) : lower(r)],
+      lower(p),
+    )
+  ])
+  error_message = "a key of peers is a region no export or import links with: peers overrides the identity of a linked peer region only."
 }
 
-rule "ca_bundles_hold_certificates" {
-  condition     = alltrue([for p in values(var.peers) : can(regex("-----BEGIN CERTIFICATE-----", p.ca_bundle))])
-  error_message = "a ca_bundle of peers holds no PEM certificate (-----BEGIN CERTIFICATE-----): give the PEM text of the peer's roots, not a file name."
+# A pinned export port is one of the export ports, and no two exports share
+# one. The default is the same as in local.export_upstream_port.
+rule "export_local_ports_in_range" {
+  condition = alltrue([
+    for e in var.exports : e.local_port == null || (e.local_port >= var.local_port_base + 1 && e.local_port <= var.local_port_base + 89)
+  ])
+  error_message = "exports[].local_port is outside local_port_base + 1 to local_port_base + 89, the local ports of the exports."
+}
+
+rule "export_local_ports_distinct" {
+  # Same default as local.export_upstream_port.
+  condition = length(distinct([
+    for i, e in var.exports : e.local_port != null ? e.local_port : var.local_port_base + 1 + i
+  ])) == length(var.exports)
+  error_message = "two exports have the same local port (local_port, or local_port_base + 1 + the index of an export without one): pin local_port on the exports after one that was removed."
 }
 
 # The local name of an import is a service of this region:
@@ -483,7 +516,7 @@ rule "import_local_names_unique" {
 # The Envoy cluster of an import is named by its peer and service; one
 # service of a peer is imported once, under one local name.
 rule "imports_distinct" {
-  condition     = length(distinct([for i in var.imports : "${i.peer}/${i.service}"])) == length(var.imports)
+  condition     = length(distinct([for i in var.imports : "${lower(i.peer)}/${i.service}"])) == length(var.imports)
   error_message = "two imports name one service of one peer: import it once, under one local_name."
 }
 
@@ -501,7 +534,7 @@ rule "import_local_names_are_services" {
   condition = alltrue([
     for i in var.imports : can(regex("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$", i.local_name != "" ? i.local_name : "${lower(i.peer)}-${i.service}"))
   ])
-  error_message = "the local_name of an import (<lower-case peer>-<service> when empty) is not a service name: letters, digits and -, at most 63 characters. Give local_name for a peer whose name has . or _."
+  error_message = "the local_name of an import (<lower-case peer>-<service> when empty) is not a service name: letters, digits and -, at most 63 characters. Give local_name when <peer>-<service> is longer."
 }
 
 # The services of the module, the metrics services with metrics_enabled,

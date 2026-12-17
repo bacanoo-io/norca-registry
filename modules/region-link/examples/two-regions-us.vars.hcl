@@ -13,6 +13,10 @@
 # Intentions in us: region-link -> postgres (eu's link reaches PostgreSQL),
 # and <caller> -> eu-api for each local service that calls eu's api through
 # an upstream of its sidecar (service = "eu-api").
+#
+# Both regions have the region link CA installed (the deployer's
+# region_links, or norca mtls link-ca): no CA is given here, and eu runs its
+# release with the default namespace, job and groups, so peers is not needed.
 
 exports = [
   { name = "db", service = "postgres", peers = ["eu"] },
@@ -22,28 +26,3 @@ imports = [
   # eu's link gateways: the nodes of its inbound group, on its link port.
   { peer = "eu", service = "api", addresses = ["gw1.eu.example.net:8443", "gw2.eu.example.net:8443"] },
 ]
-
-# eu runs its release in the namespace default, with the job region-link and
-# the groups inbound and outbound: the defaults of namespace, job,
-# inbound_group and outbound_group. Its trust domain is eu.norca, the
-# default for the region name eu.
-peers = {
-  eu = {
-    # Placeholder: a throwaway self-signed certificate, not the roots of a
-    # region. Put the output of `norca mtls roots -pem` in region eu here.
-    ca_bundle = <<-EOT
-      -----BEGIN CERTIFICATE-----
-      MIIBxzCCAW2gAwIBAgIUaGahGuqtVTDkna8fEguHbI7FiI8wCgYIKoZIzj0EAwIw
-      OTE3MDUGA1UEAwwuZXhhbXBsZSBwbGFjZWhvbGRlciwgbm90IGEgQ0Egb2YgYSBy
-      ZWdpb24gKGV1KTAeFw0yNjEyMTcxMjQzNDVaFw0zNjEyMTQxMjQzNDVaMDkxNzA1
-      BgNVBAMMLmV4YW1wbGUgcGxhY2Vob2xkZXIsIG5vdCBhIENBIG9mIGEgcmVnaW9u
-      IChldSkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAT4Z7l4GhuMgduZGDU6Kdb/
-      JRvo5LKSnJdBNVeWH7Ch6gkP2d3kxJe5mDTJZkswUOJqVxW1ZADUrUw16D63x7CF
-      o1MwUTAdBgNVHQ4EFgQULYkZzR/VR0DfXl2EvjQm3bOUnX8wHwYDVR0jBBgwFoAU
-      LYkZzR/VR0DfXl2EvjQm3bOUnX8wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQD
-      AgNIADBFAiEAqW6nEyfKgKyIaXdRPWGF0UlQfyNGJr+cfq+GQ81BOjgCIB01Mm+/
-      3/HMhOhG28pcdNPqHlTBtsNTuC1Gf+BwkcQW
-      -----END CERTIFICATE-----
-    EOT
-  }
-}

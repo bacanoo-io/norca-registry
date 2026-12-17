@@ -1,49 +1,45 @@
 # SPDX-FileCopyrightText: 2026 Norca contributors
 # SPDX-License-Identifier: MPL-2.0
 
-# The link table: what the inbound and outbound groups are built from.
+# The link table: the peers, their link identities, the links.
 locals {
-  # The own region as it is written in the SNI names. The peers write it as
-  # a key of their peers, lower case here as there.
+  # The own region as it is written in the SNI names and its link trust
+  # domain, lower case as the peers write it.
   region = lower(rigger.region)
 
-  # The trust domain of a peer: given, or Norca's default of its region
-  # name (defaultMTLSTrustDomain): lower case, a character outside
-  # [a-z0-9._-] as -, "global" for an empty name, then .norca.
-  peer_trust_domain = {
-    for p, v in var.peers : p => (
-      v.trust_domain != "" ? v.trust_domain :
-      "${coalesce(regex_replace(lower(p), "[^a-z0-9._-]", "-"), "global")}.norca"
-    )
+  # The peer regions follow from the links, lower case: those an export
+  # names, those an import names.
+  export_peer_regions = distinct(flatten([for e in var.exports : [for p in e.peers : lower(p)]]))
+  import_peer_regions = distinct([for i in var.imports : lower(i.peer)])
+  peer_regions        = distinct(concat(local.export_peer_regions, local.import_peer_regions))
+
+  # The link trust domain of a region: <lower-case region>.link, under the
+  # region link CA that every linked region trusts (one DNS label: the
+  # rule region_names and the check region_name).
+  link_trust_domain = { for r in distinct(concat([local.region], local.peer_regions)) : r => "${r}.link" }
+
+  # Where a peer runs its region-link release: the defaults, or what peers
+  # overrides (the keys of peers are region names, matched in lower case).
+  peer_overrides = { for p, v in var.peers : lower(p) => v }
+
+  peer_identity = {
+    for p in local.peer_regions : p => {
+      namespace      = try(local.peer_overrides[p].namespace, "default")
+      job            = try(local.peer_overrides[p].job, "region-link")
+      inbound_group  = try(local.peer_overrides[p].inbound_group, "inbound")
+      outbound_group = try(local.peer_overrides[p].outbound_group, "outbound")
+    }
   }
 
-  # The SPIFFE IDs of a peer's region-link job: the outbound group is the
-  # link client this region admits, the inbound group the link gateway this
-  # region verifies when it calls.
+  # The link SPIFFE IDs of a peer's region-link job: the outbound group is
+  # the link client this region admits, the inbound group the link gateway
+  # this region verifies when it calls.
   peer_spiffe_outbound = {
-    for p, v in var.peers : p => "spiffe://${local.peer_trust_domain[p]}/ns/${v.namespace}/job/${v.job}/group/${v.outbound_group}"
+    for p, v in local.peer_identity : p => "spiffe://${local.link_trust_domain[p]}/ns/${v.namespace}/job/${v.job}/group/${v.outbound_group}"
   }
 
   peer_spiffe_inbound = {
-    for p, v in var.peers : p => "spiffe://${local.peer_trust_domain[p]}/ns/${v.namespace}/job/${v.job}/group/${v.inbound_group}"
-  }
-
-  # The CA bundle of a peer as a file of a link task: its name in the task's
-  # local directory, and the destination of the template that writes it
-  # from the Variable. Envoy reads it as local.peer_ca_task_file, through
-  # the SDS file local.peer_ca_sds_file.
-  peer_ca_name = { for p in keys(var.peers) : p => "peers/${p}.pem" }
-  peer_ca_file = { for p, n in local.peer_ca_name : p => "local/${n}" }
-
-  # The Variable with the CA bundles (peer-cas.var.hcl), one item per peer:
-  # the path of the job, which its tasks read by their workload identity.
-  peer_ca_variable = "nomad/jobs/${var.job_name}"
-
-  # The template that writes a peer's bundle from the Variable. Without the
-  # Variable, or before it is fetched, the template waits; no failure in an
-  # else branch.
-  peer_ca_template = {
-    for p in keys(var.peers) : p => "{{ with nomadVar \"${local.peer_ca_variable}\" }}{{ (index . \"${p}\").Value }}{{ end }}"
+    for p, v in local.peer_identity : p => "spiffe://${local.link_trust_domain[p]}/ns/${v.namespace}/job/${v.job}/group/${v.inbound_group}"
   }
 
   # The local ports, inside the groups' network namespaces only.
@@ -52,19 +48,22 @@ locals {
   # With metrics_enabled, the admin interface of each link Envoy, on
   # 127.0.0.1 in its group's network namespace: the same number in both
   # groups, never a port of the group, never published.
-  envoy_admin_port     = var.local_port_base + 91
-  export_upstream_port = { for i, e in var.exports : e.name => var.local_port_base + 1 + i }
+  envoy_admin_port = var.local_port_base + 91
+  # An export's port is pinned (local_port) or local_port_base + 1 + its
+  # index: the same default as the rule export_local_ports_distinct.
+  export_upstream_port = { for i, e in var.exports : e.name => e.local_port != null ? e.local_port : var.local_port_base + 1 + i }
 
   # The SNI of a link names the export, the caller and the receiver:
   # <export>.<caller region>.<receiver region>.link. The receiver has one
-  # chain per export and peer, each trusting that peer only.
+  # chain per export and peer, each admitting that peer's link identity
+  # only.
   export_chains = flatten([
     for e in var.exports : [
       for p in e.peers : {
         export        = e.name
-        peer          = p
+        peer          = lower(p)
         sni           = "${e.name}.${lower(p)}.${local.region}.link"
-        ca_file       = local.peer_ca_file[p]
+        peer_spiffe   = local.peer_spiffe_outbound[lower(p)]
         upstream_port = local.export_upstream_port[e.name]
       }
     ]
@@ -75,13 +74,13 @@ locals {
   # services_distinct.
   import_routes = [
     for i, im in var.imports : {
-      peer       = im.peer
-      service    = im.service
-      local_name = im.local_name != "" ? im.local_name : "${lower(im.peer)}-${im.service}"
-      port       = var.local_port_base + 100 + i
-      sni        = "${im.service}.${local.region}.${lower(im.peer)}.link"
-      addresses  = im.addresses
-      ca_file    = local.peer_ca_file[im.peer]
+      peer        = lower(im.peer)
+      service     = im.service
+      local_name  = im.local_name != "" ? im.local_name : "${lower(im.peer)}-${im.service}"
+      port        = var.local_port_base + 100 + i
+      sni         = "${im.service}.${local.region}.${lower(im.peer)}.link"
+      addresses   = im.addresses
+      peer_spiffe = local.peer_spiffe_inbound[lower(im.peer)]
       # The connection attempts of a link: one per gateway address, at most
       # three; three when an address is a DNS name, which may resolve to
       # several gateways.
@@ -104,95 +103,42 @@ locals {
   envoy_image = var.envoy_image != "" ? var.envoy_image : runtime("meta.norca.mtls.envoy_image")
   envoy_level = var.envoy_log_level != "" ? var.envoy_log_level : runtime("meta.norca.mtls.envoy_log_level")
 
-  # The paths as the task sees them. The certificate, its key and the own
-  # bundle are the files of the mtls hook in the secrets directory: the
-  # template names them through NORCA_SECRETS_DIR, because in a template
-  # NORCA_MTLS_CERT_FILE and NORCA_MTLS_KEY_FILE name the files on the
-  # client, which a task in a container or a chroot does not see.
+  # The paths as the task sees them. The link certificate, its key and the
+  # link bundle are the files of the mtls hook in the secrets directory
+  # (mtls { link = true }): the templates name them through
+  # NORCA_SECRETS_DIR, because a task in a container or a chroot does not
+  # see the paths of the client.
   task_dir  = runtime_env("NORCA_TASK_DIR")
   mtls_dir  = "${runtime_env("NORCA_SECRETS_DIR")}/mtls"
   envoy_dir = "${local.task_dir}/envoy"
 
-  # NORCA_TASK_DIR is the task's local directory: the template destination
-  # local/peers/<peer>.pem is <task dir>/peers/<peer>.pem in the task.
-  peer_ca_task_file = { for p, n in local.peer_ca_name : p => "${local.task_dir}/${n}" }
-
-  # A peer's CA bundle reaches Envoy through file-based SDS: the secret
-  # peer-ca-<peer> in its own file names the bundle's file and watches the
-  # directory of the bundles. A new bundle (the template of the Variable
-  # moves the file in) is read again without a restart; established
-  # connections stay, new handshakes use the new bundle. The SDS files are
-  # a part of the job, the bundles are not.
-  peer_ca_sds_name = { for p in keys(var.peers) : p => "local/envoy/peer-ca-${p}.json" }
-
-  envoy_peer_ca_secret = {
-    for p in keys(var.peers) : p => {
-      resources = [{
-        "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
-        name    = "peer-ca-${p}"
-        validation_context = {
-          trusted_ca        = { filename = local.peer_ca_task_file[p] }
-          watched_directory = { path = "${local.task_dir}/peers" }
-        }
-      }]
-    }
-  }
-
-  # A chain or a cluster trusts its peer's bundle (from SDS) and admits
-  # exactly one SPIFFE ID (static, in the job).
-  envoy_peer_validation = {
-    for p in keys(var.peers) : p => {
-      for dir, id in { inbound = local.peer_spiffe_outbound[p], outbound = local.peer_spiffe_inbound[p] } : dir => {
-        default_validation_context = {
-          match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = id } }]
-        }
-        validation_context_sds_secret_config = {
-          name = "peer-ca-${p}"
-          sds_config = {
-            path_config_source = {
-              path = "${local.envoy_dir}/peer-ca-${p}.json"
-              # A secret Envoy refused (an empty bundle: the peer's item
-              # missing from the Variable) is read again when a bundle
-              # comes; the secret's own watched_directory works only once
-              # Envoy has taken it.
-              watched_directory = { path = "${local.task_dir}/peers" }
-            }
-            resource_api_version = "V3"
-          }
-        }
-      }
-    }
-  }
-
-  # The peers whose CA bundles a group trusts, each once: the inbound group
-  # those that an export names, the outbound group those that an import
-  # names.
-  inbound_peers  = distinct(flatten([for e in var.exports : e.peers]))
-  outbound_peers = distinct([for i in var.imports : i.peer])
-
-  # The workload certificate as an SDS secret in a file. Envoy reads the
-  # certificate and the key again when a file is moved into their directory,
-  # as the mtls hook writes them: a renewal reaches the listeners without a
-  # restart and without dropping a link.
-  envoy_sds_cert = {
+  # The link certificate (leaf and intermediate) and the link bundle (the
+  # root of the region link CA) as SDS secrets in files of the job. Envoy
+  # reads the files again when a file is moved into their directory, as the
+  # mtls hook writes them: a renewal reaches the listeners and clusters
+  # without a restart and without dropping a link.
+  envoy_link_cert_secret = {
     resources = [{
       "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
-      name    = "workload"
+      name    = "link"
       tls_certificate = {
-        certificate_chain = { filename = "${local.mtls_dir}/cert.pem" }
-        private_key       = { filename = "${local.mtls_dir}/key.pem" }
+        certificate_chain = { filename = "${local.mtls_dir}/link-cert.pem" }
+        private_key       = { filename = "${local.mtls_dir}/link-key.pem" }
         watched_directory = { path = local.mtls_dir }
       }
     }]
   }
 
-  envoy_cert_sds = [{
-    name = "workload"
-    sds_config = {
-      path_config_source   = { path = "${local.envoy_dir}/sds-cert.json" }
-      resource_api_version = "V3"
-    }
-  }]
+  envoy_link_bundle_secret = {
+    resources = [{
+      "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
+      name    = "link-bundle"
+      validation_context = {
+        trusted_ca        = { filename = "${local.mtls_dir}/link-bundle.pem" }
+        watched_directory = { path = local.mtls_dir }
+      }
+    }]
+  }
 
   # A link that carries no byte for an hour is closed, in each link Envoy as
   # in each mesh sidecar on its way (Envoy's default of the TCP proxy, which
@@ -207,7 +153,9 @@ locals {
   # other endpoints (/quitquitquit, /logging, ...) stay out of reach. The
   # admin port is a local port (envoy_admin_port), not a port of the group:
   # a port of a bridge group gets a port on the node, which would publish
-  # nothing but still take a node port.
+  # nothing but still take a node port. Both are fixed by the module's
+  # settings, so they are static resources of the bootstrap, not a part of
+  # the link table.
   envoy_admin = {
     for k, v in {
       admin = { address = { socket_address = { address = "127.0.0.1", port_value = local.envoy_admin_port } } }
@@ -259,172 +207,282 @@ locals {
     }
   }] : []
 
+  # The bootstrap of a link Envoy, a part of the job: the node (SDS from a
+  # file needs its id and cluster, as the sidecars set them), the metrics,
+  # and the listeners and clusters of the link table from the files of
+  # local/envoy/xds (file-based LDS and CDS). A file moved into that
+  # directory has Envoy read both files again: it adds, changes and removes
+  # the listeners, filter chains and clusters in place, and drains only the
+  # filter chains that changed or went away.
+  envoy_bootstrap = {
+    for d, cluster in { inbound = var.service_name, outbound = var.outbound_service } : d => merge({
+      node = {
+        id      = "${runtime_env("NORCA_ALLOC_ID")}-${runtime_env("NORCA_TASK_NAME")}"
+        cluster = cluster
+      }
+      dynamic_resources = {
+        for k, file in { lds_config = "lds.json", cds_config = "cds.json" } : k => {
+          path_config_source = {
+            path              = "${local.envoy_dir}/xds/${file}"
+            watched_directory = { path = "${local.envoy_dir}/xds" }
+          }
+          resource_api_version = "V3"
+        }
+      }
+      static_resources = {
+        listeners = local.envoy_metrics_listeners
+        clusters  = local.envoy_metrics_clusters
+      }
+    }, local.envoy_admin)
+  }
+}
+
+# The link table as Envoy resources: one LDS and one CDS file per direction,
+# rendered here and written into the Variable of the direction
+# (links.var.hcl). A link change rewrites the Variables only; the templates
+# of the tasks write the files again and Envoy applies them while running.
+# Each export x peer and each import is its own filter chain or cluster, and
+# nothing at the listener level depends on the link table: a change drains
+# only the chains it adds, changes or removes.
+locals {
+  # The Variables hold no runtime value: where the files name a file of the
+  # task, they hold this token, which the templates replace with
+  # NORCA_TASK_DIR of the task (it differs by driver).
+  xds_task_dir = "@@NORCA_TASK_DIR@@"
+
+  # Each chain and cluster towards a peer serves or presents the link
+  # certificate, and trusts the link bundle only, through the SDS files of
+  # the job.
+  xds_link_cert_sds = [{
+    name = "link"
+    sds_config = {
+      path_config_source   = { path = "${local.xds_task_dir}/envoy/sds-link-cert.json" }
+      resource_api_version = "V3"
+    }
+  }]
+
+  # A chain admits, and a cluster verifies, exactly one link SPIFFE ID: the
+  # peer's outbound group (inbound chains) or its inbound group (import
+  # clusters). The URI SAN is matched exactly: a link leaf has no DNS name.
+  xds_link_validation = {
+    for id in distinct(concat(values(local.peer_spiffe_outbound), values(local.peer_spiffe_inbound))) : id => {
+      default_validation_context = {
+        match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = id } }]
+      }
+      validation_context_sds_secret_config = {
+        name = "link-bundle"
+        sds_config = {
+          path_config_source   = { path = "${local.xds_task_dir}/envoy/sds-link-bundle.json" }
+          resource_api_version = "V3"
+        }
+      }
+    }
+  }
+
+  xds_listener_type = "type.googleapis.com/envoy.config.listener.v3.Listener"
+  xds_cluster_type  = "type.googleapis.com/envoy.config.cluster.v3.Cluster"
+
   # The inbound link Envoy: one listener on the link port, one filter chain
   # per export and peer, chosen by the SNI name. A chain requires a client
-  # certificate that chains to its peer's CA bundle and carries the SPIFFE ID
+  # certificate that chains to the link root and carries the link SPIFFE ID
   # of the peer's outbound group, and forwards to the local port of the
   # export, where the sidecar of the inbound mesh service takes the stream
   # into the mesh. A name with no chain is closed: there is no default chain.
-  envoy_inbound = merge({
-    # SDS from a file needs the node's id and cluster, as the sidecars set
-    # them: the allocation and task, the service.
-    node = {
-      id      = "${runtime_env("NORCA_ALLOC_ID")}-${runtime_env("NORCA_TASK_NAME")}"
-      cluster = var.service_name
-    }
-    static_resources = {
-      listeners = concat([{
-        # IPv4: the group's bridge network has no IPv6, and the node's link
-        # port maps to this listener over IPv4 only.
-        name    = "link"
-        address = { socket_address = { address = "0.0.0.0", port_value = var.port } }
-        listener_filters = [{
-          name         = "envoy.filters.listener.tls_inspector"
-          typed_config = { "@type" = "type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector" }
-        }]
-        filter_chains = [
-          for c in local.export_chains : {
-            name               = "${c.export}.${c.peer}"
-            filter_chain_match = { server_names = [c.sni] }
-            transport_socket = {
-              name = "envoy.transport_sockets.tls"
-              typed_config = {
-                "@type"                    = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext"
-                require_client_certificate = true
-                common_tls_context = {
-                  tls_certificate_sds_secret_configs = local.envoy_cert_sds
-                  # The peer's outbound group: its CA bundle and its SPIFFE ID.
-                  combined_validation_context = local.envoy_peer_validation[c.peer].inbound
-                }
+  inbound_lds = {
+    resources = [{
+      "@type" = local.xds_listener_type
+      # IPv4: the group's bridge network has no IPv6, and the node's link
+      # port maps to this listener over IPv4 only.
+      name    = "link"
+      address = { socket_address = { address = "0.0.0.0", port_value = var.port } }
+      listener_filters = [{
+        name         = "envoy.filters.listener.tls_inspector"
+        typed_config = { "@type" = "type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector" }
+      }]
+      filter_chains = [
+        for c in local.export_chains : {
+          name               = "${c.export}.${c.peer}"
+          filter_chain_match = { server_names = [c.sni] }
+          transport_socket = {
+            name = "envoy.transport_sockets.tls"
+            typed_config = {
+              "@type"                    = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext"
+              require_client_certificate = true
+              common_tls_context = {
+                tls_certificate_sds_secret_configs = local.xds_link_cert_sds
+                combined_validation_context        = local.xds_link_validation[c.peer_spiffe]
               }
             }
-            filters = [{
-              name = "envoy.filters.network.tcp_proxy"
-              typed_config = {
-                "@type"      = "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy"
-                stat_prefix  = "export_${c.export}_${c.peer}"
-                cluster      = "export_${c.export}"
-                idle_timeout = local.link_idle_timeout
-              }
-            }]
           }
-        ]
-      }], local.envoy_metrics_listeners)
-      clusters = concat([
-        for e in var.exports : {
-          name            = "export_${e.name}"
-          type            = "STATIC"
-          connect_timeout = "5s"
-          load_assignment = {
-            cluster_name = "export_${e.name}"
-            endpoints = [{
-              lb_endpoints = [{
-                endpoint = { address = { socket_address = { address = "127.0.0.1", port_value = local.export_upstream_port[e.name] } } }
-              }]
-            }]
-          }
+          filters = [{
+            name = "envoy.filters.network.tcp_proxy"
+            typed_config = {
+              "@type"      = "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy"
+              stat_prefix  = "export_${c.export}_${c.peer}"
+              cluster      = "export_${c.export}"
+              idle_timeout = local.link_idle_timeout
+            }
+          }]
         }
-      ], local.envoy_metrics_clusters)
-    }
-  }, local.envoy_admin)
+      ]
+    }]
+  }
+
+  inbound_cds = {
+    resources = [
+      for e in var.exports : {
+        "@type"         = local.xds_cluster_type
+        name            = "export_${e.name}"
+        type            = "STATIC"
+        connect_timeout = "5s"
+        load_assignment = {
+          cluster_name = "export_${e.name}"
+          endpoints = [{
+            lb_endpoints = [{
+              endpoint = { address = { socket_address = { address = "127.0.0.1", port_value = local.export_upstream_port[e.name] } } }
+            }]
+          }]
+        }
+      }
+    ]
+  }
 
   # The outbound link Envoy: one listener per import on 127.0.0.1 and the
   # import's local port, where the sidecar of the import's service hands over
   # the streams of the mesh clients, and a TCP proxy to the import's cluster.
-  # The cluster reaches the peer's link gateways with the workload
-  # certificate of the outbound group, the SNI name of the import, and trusts
-  # only the peer's CA bundle and the SPIFFE ID of the peer's inbound group.
-  envoy_outbound = merge({
-    node = {
-      id      = "${runtime_env("NORCA_ALLOC_ID")}-${runtime_env("NORCA_TASK_NAME")}"
-      cluster = var.outbound_service
-    }
-    static_resources = {
-      listeners = concat([
-        for r in local.import_routes : {
-          name    = r.local_name
-          address = { socket_address = { address = "127.0.0.1", port_value = r.port } }
-          filter_chains = [{
-            filters = [{
-              name = "envoy.filters.network.tcp_proxy"
-              typed_config = {
-                "@type"      = "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy"
-                stat_prefix  = "import_${r.peer}_${r.service}"
-                cluster      = "import_${r.peer}_${r.service}"
-                idle_timeout = local.link_idle_timeout
-                # A gateway that refuses the connection or the handshake
-                # between two health checks: the link tries another one.
-                max_connect_attempts = r.connect_attempts
-              }
-            }]
-          }]
-        }
-      ], local.envoy_metrics_listeners)
-      clusters = concat([
-        for r in local.import_routes : {
-          # The bridge network is IPv4 only: a name's AAAA records would be
-          # gateways no link reaches (the rule addresses_ipv4 refuses IPv6
-          # addresses).
-          name              = "import_${r.peer}_${r.service}"
-          type              = "STRICT_DNS"
-          dns_lookup_family = "V4_ONLY"
-          connect_timeout   = "5s"
-          load_assignment = {
-            cluster_name = "import_${r.peer}_${r.service}"
-            endpoints = [{
-              # host:port, the host an IPv4 address or a DNS name.
-              lb_endpoints = [
-                for a in r.addresses : {
-                  endpoint = { address = { socket_address = {
-                    address    = regex_replace(a, ":[0-9]+$", "")
-                    port_value = tonumber(regex(":([0-9]+)$", a)[0])
-                  } } }
-                }
-              ]
-            }]
-          }
-          # A gateway that does not take a connection gets no new links. The
-          # check connects without TLS: the gateway closes a connection
-          # without an SNI name, while a TLS check would pass the gateway and
-          # open a connection to the exported service. So the check shows
-          # that a gateway listens, not that its certificate is right.
-          health_checks = [{
-            timeout                         = "5s"
-            interval                        = "10s"
-            unhealthy_threshold             = 2
-            healthy_threshold               = 1
-            tcp_health_check                = {}
-            transport_socket_match_criteria = { health_check = "tcp" }
-          }]
-          # Envoy's panic mode would send links to every gateway, the failing
-          # ones too, once fewer than half pass the check; with 0 a link goes
-          # only to a gateway that passes, and fails at once when none does.
-          common_lb_config = { healthy_panic_threshold = { value = 0 } }
-          transport_socket_matches = [{
-            name  = "health_check"
-            match = { health_check = "tcp" }
-            transport_socket = {
-              name         = "envoy.transport_sockets.raw_buffer"
-              typed_config = { "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.raw_buffer.v3.RawBuffer" }
-            }
-          }]
-          # The links: mTLS to the peer's gateway.
-          transport_socket = {
-            name = "envoy.transport_sockets.tls"
+  # The cluster reaches the peer's link gateways with the link certificate
+  # of the outbound group and the SNI name of the import, and admits only
+  # the link SPIFFE ID of the peer's inbound group.
+  outbound_lds = {
+    resources = [
+      for r in local.import_routes : {
+        "@type" = local.xds_listener_type
+        name    = r.local_name
+        address = { socket_address = { address = "127.0.0.1", port_value = r.port } }
+        filter_chains = [{
+          filters = [{
+            name = "envoy.filters.network.tcp_proxy"
             typed_config = {
-              "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext"
-              sni     = r.sni
-              common_tls_context = {
-                tls_certificate_sds_secret_configs = local.envoy_cert_sds
-                # The peer's inbound group: its CA bundle and its SPIFFE ID.
-                combined_validation_context = local.envoy_peer_validation[r.peer].outbound
+              "@type"      = "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy"
+              stat_prefix  = "import_${r.peer}_${r.service}"
+              cluster      = "import_${r.peer}_${r.service}"
+              idle_timeout = local.link_idle_timeout
+              # A gateway that refuses the connection or the handshake
+              # between two health checks: the link tries another one.
+              max_connect_attempts = r.connect_attempts
+            }
+          }]
+        }]
+      }
+    ]
+  }
+
+  outbound_cds = {
+    resources = [
+      for r in local.import_routes : {
+        "@type" = local.xds_cluster_type
+        # The bridge network is IPv4 only: a name's AAAA records would be
+        # gateways no link reaches (the rule addresses_ipv4 refuses IPv6
+        # addresses).
+        name              = "import_${r.peer}_${r.service}"
+        type              = "STRICT_DNS"
+        dns_lookup_family = "V4_ONLY"
+        connect_timeout   = "5s"
+        load_assignment = {
+          cluster_name = "import_${r.peer}_${r.service}"
+          endpoints = [{
+            # host:port, the host an IPv4 address or a DNS name.
+            lb_endpoints = [
+              for a in r.addresses : {
+                endpoint = { address = { socket_address = {
+                  address    = regex_replace(a, ":[0-9]+$", "")
+                  port_value = tonumber(regex(":([0-9]+)$", a)[0])
+                } } }
               }
+            ]
+          }]
+        }
+        # A gateway that does not take a connection gets no new links. The
+        # check connects without TLS: the gateway closes a connection
+        # without an SNI name, while a TLS check would pass the gateway and
+        # open a connection to the exported service. So the check shows
+        # that a gateway listens, not that its certificate is right.
+        health_checks = [{
+          timeout                         = "5s"
+          interval                        = "10s"
+          unhealthy_threshold             = 2
+          healthy_threshold               = 1
+          tcp_health_check                = {}
+          transport_socket_match_criteria = { health_check = "tcp" }
+        }]
+        # Envoy's panic mode would send links to every gateway, the failing
+        # ones too, once fewer than half pass the check; with 0 a link goes
+        # only to a gateway that passes, and fails at once when none does.
+        common_lb_config = { healthy_panic_threshold = { value = 0 } }
+        transport_socket_matches = [{
+          name  = "health_check"
+          match = { health_check = "tcp" }
+          transport_socket = {
+            name         = "envoy.transport_sockets.raw_buffer"
+            typed_config = { "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.raw_buffer.v3.RawBuffer" }
+          }
+        }]
+        # The links: mTLS to the peer's gateway.
+        transport_socket = {
+          name = "envoy.transport_sockets.tls"
+          typed_config = {
+            "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext"
+            sni     = r.sni
+            common_tls_context = {
+              tls_certificate_sds_secret_configs = local.xds_link_cert_sds
+              combined_validation_context        = local.xds_link_validation[r.peer_spiffe]
             }
           }
         }
-      ], local.envoy_metrics_clusters)
+      }
+    ]
+  }
+
+  # The directions that have links: a direction is a group only with links
+  # in it, and has a Variable only then.
+  link_directions = [for d, n in { inbound = length(var.exports), outbound = length(var.imports) } : d if n > 0]
+
+  link_tables = {
+    for d, t in {
+      inbound  = { listeners = local.inbound_lds, clusters = local.inbound_cds }
+      outbound = { listeners = local.outbound_lds, clusters = local.outbound_cds }
+    } : d => t if contains(local.link_directions, d)
+  }
+
+  # The Variable of a direction: nomad/jobs/<job>/<group>, which the tasks
+  # of that group read by their workload identity, without an ACL policy.
+  # Its items are the LDS and the CDS file.
+  link_variables = {
+    for d, t in local.link_tables : d => {
+      path  = "nomad/jobs/${var.job_name}/${d}"
+      items = { listeners = jsonencode(t.listeners), clusters = jsonencode(t.clusters) }
     }
-  }, local.envoy_admin)
+  }
+
+  # The templates that write the files of local/envoy/xds from the Variable:
+  # change_mode noop, Envoy watches the directory. Norca's template runner
+  # writes a file into a temporary file of the same directory and renames it
+  # (consul-template's atomic write), so Envoy, which reads the files again
+  # when a file is moved into the watched directory, never reads half a
+  # file. Before the Variable is fetched the template waits; no failure in
+  # an else branch. The token stands inside JSON strings: the task's
+  # directory goes in JSON-escaped (toJSON without its quotes), as Rigger
+  # writes a runtime value into the JSON of the other files.
+  xds_task_dir_json = "(env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\")"
+
+  xds_templates = {
+    for d in local.link_directions : d => [
+      for item, file in { clusters = "cds.json", listeners = "lds.json" } : {
+        destination                = "local/envoy/xds/${file}"
+        data                       = "{{ with nomadVar \"${local.link_variables[d].path}\" }}{{ (index . \"${item}\").Value | replaceAll \"${local.xds_task_dir}\" ${local.xds_task_dir_json} }}{{ end }}"
+      }
+    ]
+  }
 }
 
 # The two groups by direction. They differ only in these values: the job
@@ -448,7 +506,6 @@ locals {
   # What each direction's group is made of.
   directions = {
     inbound = {
-      links = length(var.exports)
       count = var.inbound_count
 
       # The link port is the only port on the node besides the metrics. The
@@ -464,10 +521,10 @@ locals {
 
       # The services in mtls modes.
       services = [
-        # The link listener: its workload certificate (mode app) is the one
+        # The link listener: its link certificate (mode app, link) is the one
         # the peers verify, and its name is the source of this region's
         # intentions to the exported services.
-        { name = var.service_name, port = "link", mtls = "app", upstreams = [] },
+        { name = var.service_name, port = "link", mtls = "app", link = true, upstreams = [] },
         # The way into the mesh: Norca injects the sidecar, which listens on
         # the local port of each export and calls the service with mesh
         # mTLS. Nothing listens on the service's own port; it registers on
@@ -476,6 +533,7 @@ locals {
           name = var.inbound_mesh_service
           port = tostring(local.inbound_mesh_port)
           mtls = "sidecar"
+          link = false
           upstreams = [
             for e in var.exports : {
               label      = "export-${e.name}"
@@ -489,13 +547,9 @@ locals {
 
       # The statistics of the link Envoy, without mTLS, for the collector.
       metrics_service = "${var.service_name}-metrics"
-
-      envoy = local.envoy_inbound
-      peers = local.inbound_peers
     }
 
     outbound = {
-      links = length(var.imports)
       count = var.outbound_count
 
       # No link port on the node: the local ports of the imports are
@@ -505,37 +559,59 @@ locals {
 
       services = concat(
         [
-          # The client certificate of the links (mode app): the peers admit
-          # the SPIFFE ID of this group. Nothing listens on its port, which
-          # is not published either; the service is there for the identity.
-          { name = var.outbound_service, port = tostring(local.outbound_app_port), mtls = "app", upstreams = [] },
+          # The client certificate of the links (mode app, link): the peers
+          # admit the link identity of this group. Nothing listens on its
+          # port, which is not published either; the service is there for
+          # the identity.
+          { name = var.outbound_service, port = tostring(local.outbound_app_port), mtls = "app", link = true, upstreams = [] },
         ],
         # One service per import: Norca injects its sidecar, which accepts
         # the mesh clients with mesh mTLS and forwards to the import's local
         # port.
-        [for r in local.import_routes : { name = r.local_name, port = tostring(r.port), mtls = "sidecar", upstreams = [] }],
+        [for r in local.import_routes : { name = r.local_name, port = tostring(r.port), mtls = "sidecar", link = false, upstreams = [] }],
       )
 
       metrics_service = "${var.outbound_service}-metrics"
-
-      envoy = local.envoy_outbound
-      peers = local.outbound_peers
     }
   }
 
-  # A direction is a group only with links in it.
-  groups = { for d, g in local.directions : d => g if g.links > 0 }
+  # A direction is a group only with links in it. Its files: the bootstrap,
+  # the SDS files of the link certificate and the link bundle (all fixed by
+  # the module's settings), and the link table from its Variable.
+  groups = {
+    for d in local.link_directions : d => merge(local.directions[d], {
+      files = concat(
+        [
+          { destination = "local/envoy/${d}.json", data = jsonencode(local.envoy_bootstrap[d]), change_mode = null },
+          { destination = "local/envoy/sds-link-cert.json", data = jsonencode(local.envoy_link_cert_secret), change_mode = null },
+          { destination = "local/envoy/sds-link-bundle.json", data = jsonencode(local.envoy_link_bundle_secret), change_mode = null },
+        ],
+        [for t in local.xds_templates[d] : merge(t, { change_mode = "noop" })],
+      )
+    })
+  }
 }
 
-# The own region is a part of every SNI name, as a peer region's key is: at
-# most 63 characters, so that an SNI name stays under 255 bytes, and not
-# dots only.
+# The own region is the link trust domain <region>.link and a part of every
+# SNI name, as a peer region is (the rule region_names, with the same
+# words).
 check "region_name" {
-  condition     = can(regex("^[A-Za-z0-9._-]{1,63}$", rigger.region)) && !can(regex("^\\.+$", rigger.region))
-  error_message = "the name of this region is not a region name (letters, digits, '.', '-', '_', at most 63 characters, not dots only): it is a part of the SNI names of the links."
+  condition     = can(regex("^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$", rigger.region))
+  error_message = "the name of this region is not one DNS label of letters, digits and - (at most 63 characters, no - at either end): it is the link trust domain <region>.link of the region link CA, and a part of the SNI names."
 }
 
 check "no_link_to_itself" {
-  condition     = !contains([for p in keys(var.peers) : lower(p)], local.region)
-  error_message = "peers names the own region: a region links to other regions only."
+  condition     = !contains(local.peer_regions, local.region)
+  error_message = "an export or an import names the own region as its peer: a region links to other regions only."
+}
+
+# A Variable holds at most 64 KiB (the length of its item names and values;
+# the link table is ASCII): one inbound filter chain (export x peer) takes
+# about 1.2 KB, an export's cluster 0.3 KB, one import about 2 KB (measured
+# on the render, 2026-12-17).
+check "link_table_size" {
+  condition = alltrue([
+    for d, v in local.link_variables : strlen(join("", concat(keys(v.items), values(v.items)))) <= 65536
+  ])
+  error_message = "the link table of a direction is more than the 64 KiB a Variable holds (nomad/jobs/<job_name>/inbound or /outbound): about 50 export x peer chains, or 30 imports, fit in one release. Split the links over two releases, each with its own job_name and port."
 }

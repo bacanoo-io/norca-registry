@@ -3,30 +3,32 @@
 
 # The values of a link and what the module derives from them. The tests read
 # the derived values through the outputs: an assertion reads var, rigger,
-# resource and output, not local. The CA bundles are placeholders, not
-# certificates.
+# resource and output, not local.
 
-test "an export names an unknown peer is refused" {
+test "a key of peers no link names is refused" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
-    exports = [{ name = "db", service = "postgres", peers = ["eu"] }]
+    peers   = { ap = { namespace = "links" } }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
-  expect_error = "exports[].peers names a region which is not in peers"
+  expect_error = "a key of peers is a region no export or import links with"
 }
 
-test "an import names an unknown peer is refused" {
+test "a key of peers matches its region in lower case" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
-    imports = [{ peer = "eu", service = "db", addresses = ["192.0.2.10:8443"] }]
+    peers   = { US = { namespace = "links" } }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
-  expect_error = "imports[].peer names a region which is not in peers"
+  assert {
+    condition     = output.peer_spiffe_outbound["us"] == "spiffe://us.link/ns/links/job/region-link/group/outbound"
+    error_message = "the override of US applies to the peer us"
+  }
 }
 
 test "two imports with one local name are refused" {
   values = {
-    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [
       { peer = "us", service = "db", addresses = ["192.0.2.10:8443"] },
       { peer = "us", service = "cache", local_name = "us-db", addresses = ["192.0.2.10:8443"] },
@@ -36,66 +38,87 @@ test "two imports with one local name are refused" {
   expect_error = "two imports have the same local_name (an empty local_name is <lower-case peer>-<service>)"
 }
 
-test "a name that is not a SPIFFE segment is refused" {
+test "a key of peers that is not a region name is refused" {
   values = {
-    peers = { "us east" = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    peers   = { "us east" = { namespace = "links" } }
+    exports = [{ name = "db", service = "postgres", peers = ["us east"] }]
   }
 
-  expect_error = "var.peers has the key \"us east\", which does not match ^[A-Za-z0-9._-]{1,63}$"
+  expect_error = "var.peers has the key \"us east\", which does not match ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
 }
 
-test "a region name of 64 characters is refused" {
+test "a peer region name of 64 characters is refused" {
   values = {
-    peers = { "${join("", [for n in range(64) : "a"])}" = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = [{ name = "db", service = "postgres", peers = [join("", [for n in range(64) : "a"])] }]
   }
 
-  expect_error = "which does not match ^[A-Za-z0-9._-]{1,63}$"
+  expect_error = "is not one DNS label of letters, digits and -"
+}
+
+test "a peer region name of 63 characters fits" {
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = [join("", [for n in range(63) : "a"])] }]
+  }
+
+  assert {
+    condition     = output.link_trust_domain[join("", [for n in range(63) : "a"])] == "${join("", [for n in range(63) : "a"])}.link"
+    error_message = "a region name of 63 characters is a DNS label"
+  }
 }
 
 test "an own region name of 64 characters is refused" {
   region = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
-  expect_error = "the name of this region is not a region name"
+  expect_error = "the name of this region is not one DNS label of letters, digits and -"
 }
 
-test "a region name of dots only is refused" {
+test "a peer region name with a - at an end is refused" {
   values = {
-    peers = { "." = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
+    imports = [{ peer = "us-", service = "db", local_name = "us-db", addresses = ["192.0.2.10:8443"] }]
   }
 
-  expect_error = "a key of peers is made of dots only"
+  expect_error = "is not one DNS label of letters, digits and -"
 }
 
 test "an own region name of dots only is refused" {
   region = ".."
 
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
-  expect_error = "the name of this region is not a region name"
+  expect_error = "the name of this region is not one DNS label of letters, digits and -"
 }
 
 test "peers that differ in case only are refused" {
   values = {
     peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-      US = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
+      us = { namespace = "a" }
+      US = { namespace = "b" }
     }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
-  expect_error = "two keys of peers differ in case only"
+  expect_error = "two keys of peers, or two peers of an export, differ in case only"
+}
+
+test "two peers of an export that differ in case only are refused" {
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["us", "US"] }]
+  }
+
+  expect_error = "two keys of peers, or two peers of an export, differ in case only"
 }
 
 test "a job named . is refused" {
   values = {
-    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", job = "." } }
+    peers   = { us = { job = "." } }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
   expect_error = "var.peers[\"us\"].job is \".\", which does not match"
@@ -104,9 +127,10 @@ test "a job named . is refused" {
 test "a group named .. is refused" {
   values = {
     peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", inbound_group = ".." }
-      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", outbound_group = ".." }
+      us = { inbound_group = ".." }
+      ap = { outbound_group = ".." }
     }
+    exports = [{ name = "db", service = "postgres", peers = ["us", "ap"] }]
   }
 
   expect_error = "var.peers[\"us\"].inbound_group is \"..\", which does not match"
@@ -114,33 +138,26 @@ test "a group named .. is refused" {
 
 test "an outbound group named .. is refused" {
   values = {
-    peers = { ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", outbound_group = ".." } }
+    peers   = { ap = { outbound_group = ".." } }
+    exports = [{ name = "db", service = "postgres", peers = ["ap"] }]
   }
 
   expect_error = "var.peers[\"ap\"].outbound_group is \"..\", which does not match"
 }
 
-test "a trust domain named . is refused" {
+test "a trust_domain of 0.1.0 is refused" {
   values = {
-    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", trust_domain = "." } }
+    peers   = { us = { trust_domain = "us.norca" } }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
-  expect_error = "var.peers[\"us\"].trust_domain is \".\", which does not match"
-}
-
-test "a trust domain named .. is refused" {
-  values = {
-    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", trust_domain = ".." } }
-  }
-
-  expect_error = "var.peers[\"us\"].trust_domain is \"..\", which does not match"
+  expect_error = "trust_domain is gone in 0.2.0"
 }
 
 test "segments with dots that are not . or .." {
   values = {
     peers = {
       us = {
-        ca_bundle      = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
         job            = "..."
         inbound_group  = ".in"
         outbound_group = "out.v2"
@@ -150,52 +167,45 @@ test "segments with dots that are not . or .." {
   }
 
   assert {
-    condition     = output.peer_spiffe_inbound["us"] == "spiffe://us.norca/ns/default/job/.../group/.in"
+    condition     = output.peer_spiffe_inbound["us"] == "spiffe://us.link/ns/default/job/.../group/.in"
     error_message = "a segment of dots and other characters is a SPIFFE segment"
   }
-}
-
-test "a peer without a CA bundle is refused" {
-  values = {
-    peers = { us = { ca_bundle = "" } }
-  }
-
-  expect_error = "var.peers[\"us\"].ca_bundle has 0 characters, fewer than 1"
-}
-
-test "a CA bundle without a certificate is refused" {
-  values = {
-    peers = { us = { ca_bundle = "us-ca.pem" } }
-  }
-
-  expect_error = "a ca_bundle of peers holds no PEM certificate"
 }
 
 test "the own region is not a peer" {
   region = "eu"
 
   values = {
-    peers   = { EU = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["EU"] }]
   }
 
-  expect_error = "peers names the own region"
+  expect_error = "an export or an import names the own region as its peer"
 }
 
-test "an own region name that is not a SPIFFE segment is refused" {
+test "the own region is not the peer of an import" {
+  region = "EU"
+
+  values = {
+    exports = []
+    imports = [{ peer = "eu", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  expect_error = "an export or an import names the own region as its peer"
+}
+
+test "an own region name with a space is refused" {
   region = "eu west"
 
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
-  expect_error = "the name of this region is not a region name"
+  expect_error = "the name of this region is not one DNS label of letters, digits and -"
 }
 
 test "an import without an address is refused" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [{ peer = "us", service = "db", addresses = [] }]
   }
 
@@ -204,7 +214,7 @@ test "an import without an address is refused" {
 
 test "an address with port 0 is refused" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:0"] }]
   }
 
@@ -213,7 +223,7 @@ test "an address with port 0 is refused" {
 
 test "an address with port 99999 is refused" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [{ peer = "us", service = "db", addresses = ["gw.us.example:99999"] }]
   }
 
@@ -222,7 +232,7 @@ test "an address with port 99999 is refused" {
 
 test "addresses with ports 1 to 65535" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:1", "gw.us.example:65535"] }]
   }
 
@@ -234,7 +244,7 @@ test "addresses with ports 1 to 65535" {
 
 test "an IPv6 address is refused" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443", "[2001:db8::1]:8443"] }]
   }
 
@@ -243,8 +253,8 @@ test "an IPv6 address is refused" {
 
 test "a default local name that is not a service name is refused" {
   values = {
-    peers   = { us_east = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
-    imports = [{ peer = "us_east", service = "db", addresses = ["192.0.2.10:8443"] }]
+    exports = []
+    imports = [{ peer = join("", [for n in range(62) : "a"]), service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
   expect_error = "the local_name of an import (<lower-case peer>-<service> when empty) is not a service name"
@@ -252,7 +262,7 @@ test "a default local name that is not a service name is refused" {
 
 test "a local name that is a service of the module is refused" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [{ peer = "us", service = "db", local_name = "region-link-out", addresses = ["192.0.2.10:8443"] }]
   }
 
@@ -262,28 +272,27 @@ test "a local name that is a service of the module is refused" {
 test "two services of the module with one name are refused" {
   values = {
     inbound_mesh_service = "region-link"
-    peers                = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports              = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
   expect_error = "service_name, inbound_mesh_service, outbound_service, the metrics services (<service_name>-metrics and <outbound_service>-metrics with metrics_enabled) and the local names of the imports are different services"
 }
 
-test "89 exports fit" {
+# 89 exports would be more than the 64 KiB of the link table's Variable; the
+# last export port, local_port_base + 89, is reached by a pinned port.
+test "the last export port fits" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
-    exports = [for n in range(89) : { name = "e${n}", service = "s${n}", peers = ["us"] }]
+    exports = [{ name = "e", service = "s", peers = ["us"], local_port = 19089 }]
   }
 
   assert {
-    condition     = output.export_chains[88].upstream_port == 19089
+    condition     = output.export_chains[0].upstream_port == 19089
     error_message = "the last export port is local_port_base + 89"
   }
 }
 
 test "90 exports are refused" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [for n in range(90) : { name = "e${n}", service = "s${n}", peers = ["us"] }]
   }
 
@@ -292,31 +301,17 @@ test "90 exports are refused" {
 
 test "import ports past 65535 are refused" {
   values = {
+    exports         = []
     local_port_base = 65000
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     imports         = [for n in range(437) : { peer = "us", service = "s${n}", addresses = ["192.0.2.10:8443"] }]
   }
 
   expect_error = "the local ports of the imports (local_port_base + 100 + their index) go past 65535"
 }
 
-test "import ports up to 65535 fit" {
-  values = {
-    local_port_base = 65000
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
-    imports         = [for n in range(436) : { peer = "us", service = "s${n}", addresses = ["192.0.2.10:8443"] }]
-  }
-
-  assert {
-    condition     = output.import_routes[435].port == 65535
-    error_message = "the last import port is 65535"
-  }
-}
-
 test "too little CPU for Envoy is refused" {
   values = {
     envoy_resources = { cpu = 10, memory = 128 }
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -326,7 +321,6 @@ test "too little CPU for Envoy is refused" {
 test "exec without an Envoy binary is refused" {
   values = {
     envoy_driver = "exec"
-    peers        = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports      = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -336,7 +330,6 @@ test "exec without an Envoy binary is refused" {
 test "a link port among the local ports is refused" {
   values = {
     port    = 19001
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -345,7 +338,7 @@ test "a link port among the local ports is refused" {
 
 test "local_name defaults to <peer>-<service>" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
@@ -357,7 +350,7 @@ test "local_name defaults to <peer>-<service>" {
 
 test "the default local_name has the peer in lower case" {
   values = {
-    peers   = { US = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [{ peer = "US", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
@@ -367,34 +360,28 @@ test "the default local_name has the peer in lower case" {
   }
 }
 
-test "trust domain defaults to the region name" {
+test "the link trust domain of a region" {
+  region = "EU-West"
+
   values = {
-    peers = {
-      US_East = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-      ap      = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", trust_domain = "asia.example" }
-    }
-    exports = [{ name = "db", service = "postgres", peers = ["US_East", "ap"] }]
-  }
-
-  # Norca's default trust domain of a region (defaultMTLSTrustDomain): the
-  # name lower case, a character outside [a-z0-9._-] as -, then .norca.
-  assert {
-    condition     = output.peer_trust_domain["US_East"] == "us_east.norca"
-    error_message = "the trust domain of a peer is Norca's default of its region name"
+    exports = [{ name = "db", service = "postgres", peers = ["US-East", "ap"] }]
   }
 
   assert {
-    condition     = output.peer_trust_domain["ap"] == "asia.example"
-    error_message = "a trust domain given for a peer is used as it is"
+    condition     = output.link_trust_domain == { eu-west = "eu-west.link", us-east = "us-east.link", ap = "ap.link" }
+    error_message = "the link trust domain of a region is its name in lower case, then .link"
+  }
+
+  assert {
+    condition     = output.export_chains[0].sni == "db.us-east.eu-west.link"
+    error_message = "the SNI names hold the region names in lower case"
   }
 }
 
 test "the identities of a peer" {
   values = {
     peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
       ap = {
-        ca_bundle      = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
         namespace      = "links"
         job            = "link"
         inbound_group  = "in"
@@ -405,19 +392,19 @@ test "the identities of a peer" {
   }
 
   assert {
-    condition     = output.peer_spiffe_outbound["us"] == "spiffe://us.norca/ns/default/job/region-link/group/outbound"
+    condition     = output.peer_spiffe_outbound["us"] == "spiffe://us.link/ns/default/job/region-link/group/outbound"
     error_message = "a peer's link client is the outbound group of its region-link job in default"
   }
 
   assert {
-    condition     = output.peer_spiffe_inbound["us"] == "spiffe://us.norca/ns/default/job/region-link/group/inbound"
+    condition     = output.peer_spiffe_inbound["us"] == "spiffe://us.link/ns/default/job/region-link/group/inbound"
     error_message = "a peer's link gateway is the inbound group of its region-link job in default"
   }
 
   assert {
     condition = (
-      output.peer_spiffe_outbound["ap"] == "spiffe://ap.norca/ns/links/job/link/group/out" &&
-      output.peer_spiffe_inbound["ap"] == "spiffe://ap.norca/ns/links/job/link/group/in"
+      output.peer_spiffe_outbound["ap"] == "spiffe://ap.link/ns/links/job/link/group/out" &&
+      output.peer_spiffe_inbound["ap"] == "spiffe://ap.link/ns/links/job/link/group/in"
     )
     error_message = "the namespace, job and groups of a peer are its own"
   }
@@ -427,10 +414,6 @@ test "sni names export, caller and receiver" {
   region = "eu"
 
   values = {
-    peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-    }
     exports = [
       { name = "db", service = "postgres", peers = ["us", "ap"] },
       { name = "cache", service = "redis", peers = ["us"] },
@@ -458,10 +441,17 @@ test "sni names export, caller and receiver" {
 
   assert {
     condition = (
-      [for c in output.export_chains : c.ca_file] == ["local/peers/us.pem", "local/peers/ap.pem", "local/peers/us.pem"] &&
-      [for r in output.import_routes : r.ca_file] == ["local/peers/us.pem", "local/peers/ap.pem"]
+      [for c in output.export_chains : c.peer_spiffe] == [
+        "spiffe://us.link/ns/default/job/region-link/group/outbound",
+        "spiffe://ap.link/ns/default/job/region-link/group/outbound",
+        "spiffe://us.link/ns/default/job/region-link/group/outbound",
+      ] &&
+      [for r in output.import_routes : r.peer_spiffe] == [
+        "spiffe://us.link/ns/default/job/region-link/group/inbound",
+        "spiffe://ap.link/ns/default/job/region-link/group/inbound",
+      ]
     )
-    error_message = "a chain and a route trust the CA file of their peer"
+    error_message = "a chain admits the link identity of its peer's outbound group, a route verifies its peer's inbound group"
   }
 
   assert {
@@ -472,7 +462,6 @@ test "sni names export, caller and receiver" {
 
 test "the local ports" {
   values = {
-    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [
       { name = "db", service = "postgres", peers = ["us"] },
       { name = "cache", service = "redis", peers = ["us"] },
@@ -497,7 +486,6 @@ test "the local ports" {
 test "another local port base" {
   values = {
     local_port_base = 40000
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
     imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
@@ -508,15 +496,25 @@ test "another local port base" {
   }
 }
 
-# Without values the module links nothing: the job would have no group, which
-# Norca refuses at install. Every link names a peer, so peers has no default.
-test "a release without peers is refused" {
-  expect_error = "The variable \"peers\" has no default"
+# Without links the job would have no group, which Norca refuses at
+# install. exports has no default, so that the install without values, which
+# Rigger checks, is not one that links nothing.
+test "a release without values is refused" {
+  expect_error = "The variable \"exports\" has no default"
+}
+
+test "a release without links is refused" {
+  values = {
+    exports = []
+  }
+
+  expect_error = "exports and imports are both empty"
 }
 
 test "peers without links are refused" {
   values = {
-    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
+    peers   = { us = { namespace = "links" } }
   }
 
   expect_error = "exports and imports are both empty"
@@ -524,7 +522,7 @@ test "peers without links are refused" {
 
 test "one import is a release" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
@@ -541,8 +539,7 @@ test "one import is a release" {
 
 test "the local ports are below the dynamic port range by default" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
-    exports = [for n in range(89) : { name = "e${n}", service = "s${n}", peers = ["us"] }]
+    exports = [for n in range(40) : { name = "e${n}", service = "s${n}", peers = ["us"], local_port = n == 39 ? 19089 : null }]
     imports = [for n in range(3) : { peer = "us", service = "s${n}", addresses = ["192.0.2.10:8443"] }]
   }
 
@@ -560,7 +557,6 @@ test "the local ports are below the dynamic port range by default" {
 test "local ports in the dynamic port range are refused" {
   values = {
     local_port_base = 21000
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -569,9 +565,9 @@ test "local ports in the dynamic port range are refused" {
 
 test "local ports that reach into the dynamic port range are refused" {
   values = {
-    local_port_base = 19850
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
-    imports         = [for n in range(51) : { peer = "us", service = "s${n}", addresses = ["192.0.2.10:8443"] }]
+    exports         = []
+    local_port_base = 19880
+    imports         = [for n in range(21) : { peer = "us", service = "s${n}", addresses = ["192.0.2.10:8443"] }]
   }
 
   expect_error = "overlap 20000-32000"
@@ -579,13 +575,13 @@ test "local ports that reach into the dynamic port range are refused" {
 
 test "local ports up to the dynamic port range fit" {
   values = {
-    local_port_base = 19850
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
-    imports         = [for n in range(50) : { peer = "us", service = "s${n}", addresses = ["192.0.2.10:8443"] }]
+    exports         = []
+    local_port_base = 19880
+    imports         = [for n in range(20) : { peer = "us", service = "s${n}", addresses = ["192.0.2.10:8443"] }]
   }
 
   assert {
-    condition     = output.import_routes[49].port == 19999
+    condition     = output.import_routes[19].port == 19999
     error_message = "the last import port is 19999"
   }
 }
@@ -593,7 +589,6 @@ test "local ports up to the dynamic port range fit" {
 test "local ports above the dynamic port range fit" {
   values = {
     local_port_base = 32001
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
     imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
@@ -616,7 +611,6 @@ test "local ports above the dynamic port range fit" {
 
 test "no exports, no inbound group" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = []
     imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
@@ -629,7 +623,6 @@ test "no exports, no inbound group" {
 
 test "only the link port is published" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -662,7 +655,6 @@ test "the link port on a host network" {
   values = {
     port         = 9443
     host_network = "public"
-    peers        = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports      = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -678,7 +670,6 @@ test "the link port on a host network" {
 
 test "the link listener has an app mode service" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -696,7 +687,6 @@ test "exports reach local services through the mesh" {
   namespace = "links"
 
   values = {
-    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [
       { name = "db", service = "postgres", peers = ["us"] },
       { name = "cache", service = "redis", namespace = "kv", peers = ["us"] },
@@ -728,7 +718,6 @@ test "exports reach local services through the mesh" {
 
 test "the link task" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -779,7 +768,6 @@ test "the link task with an image and a log level" {
     envoy_log_level = "debug"
     inbound_count   = 1
     distinct_hosts  = false
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -804,7 +792,6 @@ test "more inbound instances without distinct_hosts are refused" {
   values = {
     inbound_count  = 2
     distinct_hosts = false
-    peers          = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports        = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -813,11 +800,11 @@ test "more inbound instances without distinct_hosts are refused" {
 
 test "more outbound instances with a static metrics port without distinct_hosts are refused" {
   values = {
+    exports         = []
     outbound_count  = 2
     distinct_hosts  = false
     metrics_enabled = true
     metrics_port    = 9100
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
@@ -826,10 +813,10 @@ test "more outbound instances with a static metrics port without distinct_hosts 
 
 test "an inbound_count without exports does not need distinct_hosts" {
   values = {
+    exports        = []
     inbound_count  = 2
     outbound_count = 2
     distinct_hosts = false
-    peers          = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     imports        = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
@@ -843,7 +830,6 @@ test "the link task with an Envoy binary" {
   values = {
     envoy_driver = "exec"
     envoy_binary = "/usr/local/bin/envoy"
-    peers        = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports      = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -862,8 +848,7 @@ test "one chain per export and peer" {
 
   values = {
     peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n", namespace = "links", job = "rl" }
+      ap = { namespace = "links", job = "rl" }
     }
     exports = [
       { name = "db", service = "postgres", peers = ["us", "ap"] },
@@ -873,39 +858,38 @@ test "one chain per export and peer" {
 
   assert {
     condition = [
-      for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains :
+      for fc in output.link_tables.inbound.listeners.resources[0].filter_chains :
       fc.filter_chain_match.server_names
     ] == [["db.us.eu.link"], ["db.ap.eu.link"], ["cache.us.eu.link"]]
     error_message = "three chains, by SNI <export>.<peer>.<own region>.link"
   }
 
   assert {
-    condition = [
-      for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains :
-      fc.transport_socket.typed_config.common_tls_context.combined_validation_context.validation_context_sds_secret_config
-      ] == [
-      { name = "peer-ca-us", sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/peer-ca-us.json", watched_directory = { path = "${runtime_env("NORCA_TASK_DIR")}/peers" } }, resource_api_version = "V3" } },
-      { name = "peer-ca-ap", sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/peer-ca-ap.json", watched_directory = { path = "${runtime_env("NORCA_TASK_DIR")}/peers" } }, resource_api_version = "V3" } },
-      { name = "peer-ca-us", sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/peer-ca-us.json", watched_directory = { path = "${runtime_env("NORCA_TASK_DIR")}/peers" } }, resource_api_version = "V3" } },
-    ]
-    error_message = "each chain trusts its peer's CA bundle only, through the peer's SDS file"
+    condition = alltrue([
+      for fc in output.link_tables.inbound.listeners.resources[0].filter_chains :
+      fc.transport_socket.typed_config.common_tls_context.combined_validation_context.validation_context_sds_secret_config == {
+        name       = "link-bundle"
+        sds_config = { path_config_source = { path = "@@NORCA_TASK_DIR@@/envoy/sds-link-bundle.json" }, resource_api_version = "V3" }
+      }
+    ])
+    error_message = "each chain trusts the link bundle only (the root of the region link CA), through its SDS file"
   }
 
   assert {
     condition = [
-      for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains :
+      for fc in output.link_tables.inbound.listeners.resources[0].filter_chains :
       fc.transport_socket.typed_config.common_tls_context.combined_validation_context.default_validation_context
       ] == [
-      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://us.norca/ns/default/job/region-link/group/outbound" } }] },
-      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://ap.norca/ns/links/job/rl/group/outbound" } }] },
-      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://us.norca/ns/default/job/region-link/group/outbound" } }] },
+      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://us.link/ns/default/job/region-link/group/outbound" } }] },
+      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://ap.link/ns/links/job/rl/group/outbound" } }] },
+      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://us.link/ns/default/job/region-link/group/outbound" } }] },
     ]
-    error_message = "each chain admits exactly the SPIFFE ID of its peer's outbound group, static in the configuration"
+    error_message = "each chain admits exactly the link SPIFFE ID of its peer's outbound group, by its URI SAN"
   }
 
   assert {
     condition = [
-      for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains :
+      for fc in output.link_tables.inbound.listeners.resources[0].filter_chains :
       [for f in fc.filters : [f.name, f.typed_config.cluster]]
     ] == [[["envoy.filters.network.tcp_proxy", "export_db"]], [["envoy.filters.network.tcp_proxy", "export_db"]], [["envoy.filters.network.tcp_proxy", "export_cache"]]]
     error_message = "each chain is a TCP proxy to the cluster of its export"
@@ -913,7 +897,7 @@ test "one chain per export and peer" {
 
   assert {
     condition = {
-      for c in output.inbound_envoy_config.static_resources.clusters :
+      for c in output.link_tables.inbound.clusters.resources :
       c.name => [for e in c.load_assignment.endpoints[0].lb_endpoints : e.endpoint.address.socket_address]
       } == {
       export_db    = [{ address = "127.0.0.1", port_value = 19001 }]
@@ -924,34 +908,101 @@ test "one chain per export and peer" {
 
   assert {
     condition = (
-      output.inbound_envoy_config.static_resources.listeners[0].address.socket_address == { address = "0.0.0.0", port_value = 8443 } &&
-      !contains(keys(output.inbound_envoy_config.static_resources.listeners[0]), "default_filter_chain")
+      [for r in output.link_tables.inbound.listeners.resources : [r["@type"], r.name, r.address.socket_address]] == [
+        ["type.googleapis.com/envoy.config.listener.v3.Listener", "link", { address = "0.0.0.0", port_value = 8443 }],
+      ] &&
+      !contains(keys(output.link_tables.inbound.listeners.resources[0]), "default_filter_chain") &&
+      alltrue([for c in output.link_tables.inbound.clusters.resources : c["@type"] == "type.googleapis.com/envoy.config.cluster.v3.Cluster"])
     )
     error_message = "one listener on the link port, and no chain for a name no export has"
   }
 }
 
-test "the Envoy files are the configuration as JSON" {
+# Envoy keeps the connections of the chains a link change leaves alone only
+# when nothing at the listener level changes: the listener's fields other
+# than its chains are fixed by the module's settings.
+test "the link listener does not depend on the link table" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
-    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+    exports = [
+      { name = "db", service = "postgres", peers = ["us", "ap"] },
+      { name = "cache", service = "redis", peers = ["jp"] },
+    ]
   }
 
   assert {
     condition = (
-      [for t in resource.job["region-link"].group.inbound.task.link.template : t.data if t.destination == "local/envoy/inbound.json"] == [jsonencode(output.inbound_envoy_config)] &&
-      [for t in resource.job["region-link"].group.inbound.task.link.template : t.data if t.destination == "local/envoy/sds-cert.json"] == [jsonencode(output.envoy_cert_secret)]
+      keys(output.link_tables.inbound.listeners.resources[0]) == ["@type", "address", "filter_chains", "listener_filters", "name"] &&
+      output.link_tables.inbound.listeners.resources[0].listener_filters == [{
+        name         = "envoy.filters.listener.tls_inspector"
+        typed_config = { "@type" = "type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector" }
+      }]
     )
-    error_message = "the task writes local/envoy/inbound.json and local/envoy/sds-cert.json from the configuration the tests read"
+    error_message = "the listener has its name, address and TLS inspector, then the chains of the links"
+  }
+}
+
+test "the Envoy files are the configuration as JSON" {
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  assert {
+    condition = {
+      for t in resource.job["region-link"].group.inbound.task.link.template : t.destination => t.data if !can(regex("/xds/", t.destination))
+      } == {
+      "local/envoy/inbound.json"         = jsonencode(output.inbound_envoy_config)
+      "local/envoy/sds-link-cert.json"   = jsonencode(output.envoy_link_cert_secret)
+      "local/envoy/sds-link-bundle.json" = jsonencode(output.envoy_link_bundle_secret)
+    }
+    error_message = "the task writes the bootstrap and the SDS files of the link certificate and the link bundle from the configuration the tests read"
+  }
+
+  assert {
+    condition = resource.variable["links"]["inbound"].items == {
+      listeners = jsonencode(output.link_tables.inbound.listeners)
+      clusters  = jsonencode(output.link_tables.inbound.clusters)
+    }
+    error_message = "the Variable holds the LDS and CDS files the tests read"
+  }
+}
+
+test "the link table reaches Envoy from the Variable" {
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  assert {
+    condition = {
+      for t in resource.job["region-link"].group.inbound.task.link.template : t.destination => [t.data, t.change_mode] if can(regex("/xds/", t.destination))
+      } == {
+      "local/envoy/xds/cds.json" = ["{{ with nomadVar \"nomad/jobs/region-link/inbound\" }}{{ (index . \"clusters\").Value | replaceAll \"@@NORCA_TASK_DIR@@\" (env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") }}{{ end }}", "noop"]
+      "local/envoy/xds/lds.json" = ["{{ with nomadVar \"nomad/jobs/region-link/inbound\" }}{{ (index . \"listeners\").Value | replaceAll \"@@NORCA_TASK_DIR@@\" (env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") }}{{ end }}", "noop"]
+    }
+    error_message = "the LDS and CDS files are the items of the Variable, the task's directory filled in, written without a restart or a signal"
+  }
+
+  assert {
+    condition = output.inbound_envoy_config.dynamic_resources == {
+      lds_config = {
+        path_config_source   = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/xds/lds.json", watched_directory = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/xds" } }
+        resource_api_version = "V3"
+      }
+      cds_config = {
+        path_config_source   = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/xds/cds.json", watched_directory = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/xds" } }
+        resource_api_version = "V3"
+      }
+    }
+    error_message = "Envoy reads its listeners and clusters from the files of local/envoy/xds and reads them again when a file is moved in"
+  }
+
+  assert {
+    condition     = output.inbound_envoy_config.static_resources == { listeners = [], clusters = [] }
+    error_message = "without metrics, the bootstrap has no static listener or cluster: the links are all dynamic"
   }
 }
 
 test "client certificates are required" {
   values = {
-    peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n" }
-    }
     exports = [
       { name = "db", service = "postgres", peers = ["us", "ap"] },
       { name = "cache", service = "redis", peers = ["us"] },
@@ -960,41 +1011,52 @@ test "client certificates are required" {
 
   assert {
     condition = [
-      for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains :
+      for fc in output.link_tables.inbound.listeners.resources[0].filter_chains :
       fc.transport_socket.typed_config.require_client_certificate
     ] == [true, true, true]
     error_message = "every chain requires a client certificate"
   }
 }
 
-test "certificates through file SDS with a watched directory" {
+test "the link certificate through file SDS with a watched directory" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
   assert {
-    condition = output.envoy_cert_secret.resources == [{
+    condition = output.envoy_link_cert_secret.resources == [{
       "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
-      name    = "workload"
+      name    = "link"
       tls_certificate = {
-        certificate_chain = { filename = "${runtime_env("NORCA_SECRETS_DIR")}/mtls/cert.pem" }
-        private_key       = { filename = "${runtime_env("NORCA_SECRETS_DIR")}/mtls/key.pem" }
+        certificate_chain = { filename = "${runtime_env("NORCA_SECRETS_DIR")}/mtls/link-cert.pem" }
+        private_key       = { filename = "${runtime_env("NORCA_SECRETS_DIR")}/mtls/link-key.pem" }
         watched_directory = { path = "${runtime_env("NORCA_SECRETS_DIR")}/mtls" }
       }
     }]
-    error_message = "the secret names the certificate and the key of the mtls hook and watches their directory"
+    error_message = "the secret names the link certificate and key of the mtls hook and watches their directory"
+  }
+
+  assert {
+    condition = output.envoy_link_bundle_secret.resources == [{
+      "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
+      name    = "link-bundle"
+      validation_context = {
+        trusted_ca        = { filename = "${runtime_env("NORCA_SECRETS_DIR")}/mtls/link-bundle.pem" }
+        watched_directory = { path = "${runtime_env("NORCA_SECRETS_DIR")}/mtls" }
+      }
+    }]
+    error_message = "the secret names the link bundle of the mtls hook and watches its directory"
   }
 
   assert {
     condition = [
-      for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains :
+      for fc in output.link_tables.inbound.listeners.resources[0].filter_chains :
       fc.transport_socket.typed_config.common_tls_context.tls_certificate_sds_secret_configs
       ] == [[{
-        name       = "workload"
-        sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/sds-cert.json" }, resource_api_version = "V3" }
+        name       = "link"
+        sds_config = { path_config_source = { path = "@@NORCA_TASK_DIR@@/envoy/sds-link-cert.json" }, resource_api_version = "V3" }
     }]]
-    error_message = "the chains take the certificate from the SDS file"
+    error_message = "the chains serve the link certificate from the SDS file"
   }
 
   assert {
@@ -1006,27 +1068,22 @@ test "certificates through file SDS with a watched directory" {
   }
 }
 
-test "each peer CA is its own file" {
+test "the link services get link certificates" {
   values = {
-    peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n" }
-      jp = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIID\n-----END CERTIFICATE-----\n" }
-    }
-    exports = [
-      { name = "db", service = "postgres", peers = ["us", "ap"] },
-      { name = "cache", service = "redis", peers = ["us"] },
-    ]
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports = [{ peer = "us", service = "kv", addresses = ["192.0.2.20:8443"] }]
   }
 
   assert {
-    condition = {
-      for t in resource.job["region-link"].group.inbound.task.link.template : t.destination => [t.data, t.change_mode] if can(regex("^local/peers/", t.destination))
-      } == {
-      "local/peers/us.pem" = ["{{ with nomadVar \"nomad/jobs/region-link\" }}{{ (index . \"us\").Value }}{{ end }}", "noop"]
-      "local/peers/ap.pem" = ["{{ with nomadVar \"nomad/jobs/region-link\" }}{{ (index . \"ap\").Value }}{{ end }}", "noop"]
-    }
-    error_message = "one file per peer an export names, its item of the Variable, written without a restart"
+    condition = [
+      for g in ["inbound", "outbound"] : [
+        for s in resource.job["region-link"].group[g].service : [s.name, s.mtls.mode, s.mtls.link == true] if contains(keys(s), "mtls")
+      ]
+      ] == [
+      [["region-link", "app", true], ["region-link-in", "sidecar", false]],
+      [["region-link-out", "app", true], ["us-kv", "sidecar", false]],
+    ]
+    error_message = "the app-mode services of the link Envoys, and only they, ask for the link certificate of their group"
   }
 }
 
@@ -1036,7 +1093,6 @@ test "each peer CA is its own file" {
 
 test "no imports, no outbound group" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
     imports = []
   }
@@ -1049,7 +1105,7 @@ test "no imports, no outbound group" {
 
 test "two imports of one service of one peer are refused" {
   values = {
-    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [
       { peer = "us", service = "db", addresses = ["192.0.2.10:8443"] },
       { peer = "us", service = "db", local_name = "us-db-2", addresses = ["192.0.2.11:8443"] },
@@ -1061,10 +1117,7 @@ test "two imports of one service of one peer are refused" {
 
 test "no host port for imports" {
   values = {
-    peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n" }
-    }
+    exports = []
     imports = [
       { peer = "us", service = "db", addresses = ["192.0.2.10:8443"] },
       { peer = "ap", service = "kv", local_name = "kv-asia", addresses = ["gw.ap.example:8443"] },
@@ -1100,7 +1153,7 @@ test "an import is a sidecar service" {
   namespace = "links"
 
   values = {
-    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [
       { peer = "us", service = "db", addresses = ["192.0.2.10:8443"] },
       { peer = "us", service = "cache", local_name = "cache-us", addresses = ["192.0.2.10:8443"] },
@@ -1128,9 +1181,9 @@ test "an import goes to the peer gateway" {
   region = "eu"
 
   values = {
+    exports = []
     peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n", namespace = "links", job = "rl", inbound_group = "in" }
+      ap = { namespace = "links", job = "rl", inbound_group = "in" }
     }
     imports = [
       { peer = "us", service = "db", addresses = ["192.0.2.10:8443", "gw2.us.example:9443"] },
@@ -1140,7 +1193,7 @@ test "an import goes to the peer gateway" {
 
   assert {
     condition = [
-      for l in output.outbound_envoy_config.static_resources.listeners : [
+      for l in output.link_tables.outbound.listeners.resources : [
         l.address.socket_address,
         [for fc in l.filter_chains : [for f in fc.filters : [f.name, f.typed_config.cluster]]],
       ]
@@ -1152,18 +1205,18 @@ test "an import goes to the peer gateway" {
   }
 
   assert {
-    condition     = [for c in output.outbound_envoy_config.static_resources.clusters : [c.name, c.type]] == [["import_us_db", "STRICT_DNS"], ["import_ap_kv", "STRICT_DNS"]]
+    condition     = [for c in output.link_tables.outbound.clusters.resources : [c.name, c.type]] == [["import_us_db", "STRICT_DNS"], ["import_ap_kv", "STRICT_DNS"]]
     error_message = "one STRICT_DNS cluster per import"
   }
 
   assert {
-    condition     = alltrue([for c in output.outbound_envoy_config.static_resources.clusters : c.dns_lookup_family == "V4_ONLY"])
+    condition     = alltrue([for c in output.link_tables.outbound.clusters.resources : c.dns_lookup_family == "V4_ONLY"])
     error_message = "the bridge network is IPv4 only: a DNS name of a gateway resolves to its A records"
   }
 
   assert {
     condition = {
-      for c in output.outbound_envoy_config.static_resources.clusters :
+      for c in output.link_tables.outbound.clusters.resources :
       c.name => [for e in c.load_assignment.endpoints[0].lb_endpoints : e.endpoint.address.socket_address]
       } == {
       import_us_db = [{ address = "192.0.2.10", port_value = 8443 }, { address = "gw2.us.example", port_value = 9443 }]
@@ -1174,7 +1227,7 @@ test "an import goes to the peer gateway" {
 
   assert {
     condition = alltrue([
-      for c in output.outbound_envoy_config.static_resources.clusters :
+      for c in output.link_tables.outbound.clusters.resources :
       length(c.health_checks) == 1 && c.health_checks[0].tcp_health_check == {}
     ])
     error_message = "each cluster checks its gateways with a TCP health check"
@@ -1184,7 +1237,7 @@ test "an import goes to the peer gateway" {
   # exported service at each check.
   assert {
     condition = alltrue([
-      for c in output.outbound_envoy_config.static_resources.clusters :
+      for c in output.link_tables.outbound.clusters.resources :
       c.health_checks[0].transport_socket_match_criteria == { health_check = "tcp" } &&
       c.transport_socket_matches == [{
         name             = "health_check"
@@ -1197,7 +1250,7 @@ test "an import goes to the peer gateway" {
 
   assert {
     condition = alltrue(flatten([
-      for c in output.outbound_envoy_config.static_resources.clusters :
+      for c in output.link_tables.outbound.clusters.resources :
       [for e in c.load_assignment.endpoints[0].lb_endpoints : !contains(keys(e), "metadata")]
     ]))
     error_message = "no endpoint selects the plain socket: the links take the TLS socket of the cluster"
@@ -1205,7 +1258,7 @@ test "an import goes to the peer gateway" {
 
   assert {
     condition = [
-      for c in output.outbound_envoy_config.static_resources.clusters :
+      for c in output.link_tables.outbound.clusters.resources :
       [c.transport_socket.name, c.transport_socket.typed_config["@type"], c.transport_socket.typed_config.sni]
       ] == [
       ["envoy.transport_sockets.tls", "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext", "db.eu.us.link"],
@@ -1216,38 +1269,38 @@ test "an import goes to the peer gateway" {
 
   assert {
     condition = [
-      for c in output.outbound_envoy_config.static_resources.clusters :
+      for c in output.link_tables.outbound.clusters.resources :
       c.transport_socket.typed_config.common_tls_context.tls_certificate_sds_secret_configs
       ] == [for i in range(2) : [{
-        name       = "workload"
-        sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/sds-cert.json" }, resource_api_version = "V3" }
+        name       = "link"
+        sds_config = { path_config_source = { path = "@@NORCA_TASK_DIR@@/envoy/sds-link-cert.json" }, resource_api_version = "V3" }
     }]]
-    error_message = "the client certificate comes from the SDS file"
+    error_message = "the client certificate is the link certificate, from its SDS file"
   }
 
   assert {
     condition = [
-      for c in output.outbound_envoy_config.static_resources.clusters :
+      for c in output.link_tables.outbound.clusters.resources :
       c.transport_socket.typed_config.common_tls_context.combined_validation_context.validation_context_sds_secret_config.name
-    ] == ["peer-ca-us", "peer-ca-ap"]
-    error_message = "each import trusts its peer's CA bundle only, through the peer's SDS secret"
+    ] == ["link-bundle", "link-bundle"]
+    error_message = "each import trusts the link bundle only, through its SDS secret"
   }
 
   assert {
     condition = [
-      for c in output.outbound_envoy_config.static_resources.clusters :
+      for c in output.link_tables.outbound.clusters.resources :
       c.transport_socket.typed_config.common_tls_context.combined_validation_context.default_validation_context
       ] == [
-      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://us.norca/ns/default/job/region-link/group/inbound" } }] },
-      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://ap.norca/ns/links/job/rl/group/in" } }] },
+      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://us.link/ns/default/job/region-link/group/inbound" } }] },
+      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://ap.link/ns/links/job/rl/group/in" } }] },
     ]
-    error_message = "each import admits exactly the SPIFFE ID of its peer's inbound group"
+    error_message = "each import admits exactly the link SPIFFE ID of its peer's inbound group"
   }
 }
 
 test "the outbound task" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
@@ -1302,11 +1355,11 @@ test "the outbound task" {
 
 test "the outbound task with an image, a log level and more instances" {
   values = {
+    exports         = []
     envoy_image     = "docker.io/envoyproxy/envoy:v1.40.1"
     envoy_log_level = "debug"
     outbound_count  = 3
     distinct_hosts  = false
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
@@ -1329,9 +1382,9 @@ test "the outbound task with an image, a log level and more instances" {
 
 test "the outbound task with an Envoy binary" {
   values = {
+    exports      = []
     envoy_driver = "exec"
     envoy_binary = "/usr/local/bin/envoy"
-    peers        = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     imports      = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
@@ -1347,16 +1400,40 @@ test "the outbound task with an Envoy binary" {
 
 test "the outbound Envoy files are the configuration as JSON" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
   assert {
+    condition = {
+      for t in resource.job["region-link"].group.outbound.task.link.template : t.destination => t.data if !can(regex("/xds/", t.destination))
+      } == {
+      "local/envoy/outbound.json"        = jsonencode(output.outbound_envoy_config)
+      "local/envoy/sds-link-cert.json"   = jsonencode(output.envoy_link_cert_secret)
+      "local/envoy/sds-link-bundle.json" = jsonencode(output.envoy_link_bundle_secret)
+    }
+    error_message = "the task writes the bootstrap and the SDS files of the link certificate and the link bundle from the configuration the tests read"
+  }
+
+  assert {
     condition = (
-      [for t in resource.job["region-link"].group.outbound.task.link.template : t.data if t.destination == "local/envoy/outbound.json"] == [jsonencode(output.outbound_envoy_config)] &&
-      [for t in resource.job["region-link"].group.outbound.task.link.template : t.data if t.destination == "local/envoy/sds-cert.json"] == [jsonencode(output.envoy_cert_secret)]
+      resource.variable["links"]["outbound"].path == "nomad/jobs/region-link/outbound" &&
+      resource.variable["links"]["outbound"].items == {
+        listeners = jsonencode(output.link_tables.outbound.listeners)
+        clusters  = jsonencode(output.link_tables.outbound.clusters)
+      }
     )
-    error_message = "the task writes local/envoy/outbound.json and local/envoy/sds-cert.json from the configuration the tests read"
+    error_message = "the Variable nomad/jobs/<job>/outbound holds the LDS and CDS files the tests read"
+  }
+
+  assert {
+    condition = {
+      for t in resource.job["region-link"].group.outbound.task.link.template : t.destination => [t.data, t.change_mode] if can(regex("/xds/", t.destination))
+      } == {
+      "local/envoy/xds/cds.json" = ["{{ with nomadVar \"nomad/jobs/region-link/outbound\" }}{{ (index . \"clusters\").Value | replaceAll \"@@NORCA_TASK_DIR@@\" (env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") }}{{ end }}", "noop"]
+      "local/envoy/xds/lds.json" = ["{{ with nomadVar \"nomad/jobs/region-link/outbound\" }}{{ (index . \"listeners\").Value | replaceAll \"@@NORCA_TASK_DIR@@\" (env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") }}{{ end }}", "noop"]
+    }
+    error_message = "the outbound task writes its LDS and CDS files from its own Variable"
   }
 
   assert {
@@ -1373,53 +1450,10 @@ test "the outbound Envoy files are the configuration as JSON" {
   }
 }
 
-test "each peer CA once, in the group that needs it" {
+# NORCA_TASK_DIR is the local directory of the task: every file the link
+# table names through the token is a template of the task of its group.
+test "Envoy reads the files where the task writes them" {
   values = {
-    peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n" }
-      jp = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIID\n-----END CERTIFICATE-----\n" }
-      cn = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIE\n-----END CERTIFICATE-----\n" }
-    }
-    exports = [
-      { name = "db", service = "postgres", peers = ["us", "ap"] },
-      { name = "cache", service = "redis", peers = ["us"] },
-    ]
-    imports = [
-      { peer = "us", service = "db", addresses = ["192.0.2.10:8443"] },
-      { peer = "us", service = "kv", addresses = ["192.0.2.10:8443"] },
-      { peer = "jp", service = "db", addresses = ["192.0.2.20:8443"] },
-    ]
-  }
-
-  assert {
-    condition = [
-      for t in resource.job["region-link"].group.inbound.task.link.template : [t.destination, t.data] if can(regex("^local/peers/", t.destination))
-      ] == [
-      ["local/peers/us.pem", "{{ with nomadVar \"nomad/jobs/region-link\" }}{{ (index . \"us\").Value }}{{ end }}"],
-      ["local/peers/ap.pem", "{{ with nomadVar \"nomad/jobs/region-link\" }}{{ (index . \"ap\").Value }}{{ end }}"],
-    ]
-    error_message = "the inbound group writes the bundle of each peer an export names, once"
-  }
-
-  assert {
-    condition = [
-      for t in resource.job["region-link"].group.outbound.task.link.template : [t.destination, t.data] if can(regex("^local/peers/", t.destination))
-      ] == [
-      ["local/peers/us.pem", "{{ with nomadVar \"nomad/jobs/region-link\" }}{{ (index . \"us\").Value }}{{ end }}"],
-      ["local/peers/jp.pem", "{{ with nomadVar \"nomad/jobs/region-link\" }}{{ (index . \"jp\").Value }}{{ end }}"],
-    ]
-    error_message = "the outbound group writes the bundle of each peer an import names, once"
-  }
-}
-
-test "Envoy reads each peer CA where the task writes it" {
-  values = {
-    peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n" }
-      jp = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIID\n-----END CERTIFICATE-----\n" }
-    }
     exports = [{ name = "db", service = "postgres", peers = ["us", "ap"] }]
     imports = [
       { peer = "us", service = "db", addresses = ["192.0.2.10:8443"] },
@@ -1427,33 +1461,32 @@ test "Envoy reads each peer CA where the task writes it" {
     ]
   }
 
-  # NORCA_TASK_DIR is the local directory of the task: the SDS file a
-  # chain or a cluster names is a template of its task, and the bundle that
-  # SDS file names is a template of its task too.
   assert {
-    condition = alltrue([
-      for g, sds in {
-        inbound  = [for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains : fc.transport_socket.typed_config.common_tls_context.combined_validation_context.validation_context_sds_secret_config]
-        outbound = [for c in output.outbound_envoy_config.static_resources.clusters : c.transport_socket.typed_config.common_tls_context.combined_validation_context.validation_context_sds_secret_config]
-        } : alltrue([
-          for c in sds : length([
-            for t in resource.job["region-link"].group[g].task.link.template : t
-            if "local/${trimprefix(c.sds_config.path_config_source.path, "${runtime_env("NORCA_TASK_DIR")}/")}" == t.destination && t.data == jsonencode(output.peer_ca_secrets[trimprefix(c.name, "peer-ca-")])
-          ]) == 1
-      ])
-    ])
-    error_message = "each SDS file a chain or a cluster names is written by its task, with the secret of its peer"
+    condition = alltrue(flatten([
+      for g, t in output.link_tables : [
+        for p in regexall("@@NORCA_TASK_DIR@@/([a-z0-9/._-]+)", jsonencode(t)) :
+        contains([for f in resource.job["region-link"].group[g].task.link.template : f.destination], "local/${p[0]}")
+      ]
+    ]))
+    error_message = "each file the LDS and CDS files name is written by the task of their group"
   }
 
   assert {
-    condition = alltrue([
-      for g, peers in { inbound = ["us", "ap"], outbound = ["us", "jp"] } : sort([
-        for t in resource.job["region-link"].group[g].task.link.template : t.destination if can(regex("^local/peers/", t.destination))
-        ]) == sort([
-        for p in peers : "local/${trimprefix(output.peer_ca_secrets[p].resources[0].validation_context.trusted_ca.filename, "${runtime_env("NORCA_TASK_DIR")}/")}"
-      ])
-    ])
-    error_message = "the SDS secret of each peer names the bundle file its group's task writes"
+    condition = alltrue(flatten([
+      for g in ["inbound", "outbound"] : [
+        for k, c in output["${g}_envoy_config"].dynamic_resources :
+        contains([for f in resource.job["region-link"].group[g].task.link.template : f.destination], "local/${trimprefix(c.path_config_source.path, "${runtime_env("NORCA_TASK_DIR")}/")}")
+      ]
+    ]))
+    error_message = "the LDS and CDS files the bootstrap names are written by the task"
+  }
+
+  assert {
+    condition = (
+      length(regexall("@@NORCA_TASK_DIR@@", jsonencode(output.link_tables))) > 0 &&
+      length(regexall(runtime_env("NORCA_TASK_DIR"), jsonencode([resource.variable]))) == 0
+    )
+    error_message = "the Variables name the task's directory by the token only: they hold no runtime value"
   }
 }
 
@@ -1462,7 +1495,6 @@ test "Envoy reads each peer CA where the task writes it" {
 
 test "the groups differ only in their data" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
     imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
@@ -1480,8 +1512,8 @@ test "the groups differ only in their data" {
         [for t in resource.job["region-link"].group[g].task.link.template : t.destination],
       ]
       ] == [
-      ["region-link:inbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/inbound.json", ["local/envoy/inbound.json", "local/envoy/sds-cert.json", "local/envoy/peer-ca-us.json", "local/peers/us.pem"]],
-      ["region-link:outbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/outbound.json", ["local/envoy/outbound.json", "local/envoy/sds-cert.json", "local/envoy/peer-ca-us.json", "local/peers/us.pem"]],
+      ["region-link:inbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/inbound.json", ["local/envoy/inbound.json", "local/envoy/sds-link-cert.json", "local/envoy/sds-link-bundle.json", "local/envoy/xds/cds.json", "local/envoy/xds/lds.json"]],
+      ["region-link:outbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/outbound.json", ["local/envoy/outbound.json", "local/envoy/sds-link-cert.json", "local/envoy/sds-link-bundle.json", "local/envoy/xds/cds.json", "local/envoy/xds/lds.json"]],
     ]
     error_message = "the task of each group is of its direction's kind and reads its direction's configuration"
   }
@@ -1501,10 +1533,7 @@ test "the groups differ only in their data" {
 
 test "a link goes only to a gateway that passes the check" {
   values = {
-    peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n" }
-    }
+    exports = []
     imports = [
       { peer = "us", service = "db", addresses = ["192.0.2.10:8443", "192.0.2.11:8443"] },
       { peer = "us", service = "kv", addresses = ["192.0.2.10:8443"] },
@@ -1514,14 +1543,14 @@ test "a link goes only to a gateway that passes the check" {
 
   assert {
     condition = [
-      for c in output.outbound_envoy_config.static_resources.clusters : c.common_lb_config
+      for c in output.link_tables.outbound.clusters.resources : c.common_lb_config
     ] == [for i in range(3) : { healthy_panic_threshold = { value = 0 } }]
     error_message = "no panic mode: with every gateway failing the check, no link goes to any of them"
   }
 
   assert {
     condition = [
-      for l in output.outbound_envoy_config.static_resources.listeners : l.filter_chains[0].filters[0].typed_config.max_connect_attempts
+      for l in output.link_tables.outbound.listeners.resources : l.filter_chains[0].filters[0].typed_config.max_connect_attempts
     ] == [2, 1, 3]
     error_message = "a link tries each gateway of the import once, at most three"
   }
@@ -1529,21 +1558,20 @@ test "a link goes only to a gateway that passes the check" {
 
 test "an idle link is closed after an hour on both sides" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }, { name = "kv", service = "redis", peers = ["us"] }]
     imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
   assert {
     condition = [
-      for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains : fc.filters[0].typed_config.idle_timeout
+      for fc in output.link_tables.inbound.listeners.resources[0].filter_chains : fc.filters[0].typed_config.idle_timeout
     ] == ["3600s", "3600s"]
     error_message = "every chain of the inbound Envoy closes a link idle for 3600s"
   }
 
   assert {
     condition = [
-      for l in output.outbound_envoy_config.static_resources.listeners : l.filter_chains[0].filters[0].typed_config.idle_timeout
+      for l in output.link_tables.outbound.listeners.resources : l.filter_chains[0].filters[0].typed_config.idle_timeout
     ] == ["3600s"]
     error_message = "every import listener of the outbound Envoy closes a link idle for 3600s"
   }
@@ -1554,7 +1582,6 @@ test "an idle link is closed after an hour on both sides" {
 
 test "no metrics by default" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
     imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
@@ -1569,10 +1596,12 @@ test "no metrics by default" {
 
   assert {
     condition = (
-      [for l in output.inbound_envoy_config.static_resources.listeners : l.name] == ["link"] &&
-      [for l in output.outbound_envoy_config.static_resources.listeners : l.name] == ["us-db"] &&
-      [for c in output.inbound_envoy_config.static_resources.clusters : c.name] == ["export_db"] &&
-      [for c in output.outbound_envoy_config.static_resources.clusters : c.name] == ["import_us_db"]
+      output.inbound_envoy_config.static_resources == { listeners = [], clusters = [] } &&
+      output.outbound_envoy_config.static_resources == { listeners = [], clusters = [] } &&
+      [for l in output.link_tables.inbound.listeners.resources : l.name] == ["link"] &&
+      [for l in output.link_tables.outbound.listeners.resources : l.name] == ["us-db"] &&
+      [for c in output.link_tables.inbound.clusters.resources : c.name] == ["export_db"] &&
+      [for c in output.link_tables.outbound.clusters.resources : c.name] == ["import_us_db"]
     )
     error_message = "no metrics listener and no admin cluster without metrics_enabled"
   }
@@ -1591,7 +1620,6 @@ test "metrics in both groups" {
   values = {
     metrics_enabled = true
     host_network    = "public"
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
     imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
@@ -1649,7 +1677,6 @@ test "metrics in both groups" {
 test "the admin interface listens on 127.0.0.1 only" {
   values = {
     metrics_enabled = true
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
     imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
@@ -1684,17 +1711,18 @@ test "the admin interface listens on 127.0.0.1 only" {
 test "the metrics listener serves only GET /stats/prometheus" {
   values = {
     metrics_enabled = true
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
     imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
   assert {
     condition = (
-      [for l in output.inbound_envoy_config.static_resources.listeners : l.name] == ["link", "norca_metrics"] &&
-      [for l in output.outbound_envoy_config.static_resources.listeners : l.name] == ["us-db", "norca_metrics"]
+      [for l in output.inbound_envoy_config.static_resources.listeners : l.name] == ["norca_metrics"] &&
+      [for l in output.outbound_envoy_config.static_resources.listeners : l.name] == ["norca_metrics"] &&
+      [for l in output.link_tables.inbound.listeners.resources : l.name] == ["link"] &&
+      [for l in output.link_tables.outbound.listeners.resources : l.name] == ["us-db"]
     )
-    error_message = "each Envoy has the listener norca_metrics after its links"
+    error_message = "each Envoy has the listener norca_metrics in its bootstrap, fixed by the settings, and its links in the link table"
   }
 
   assert {
@@ -1737,7 +1765,6 @@ test "static metrics ports" {
   values = {
     metrics_enabled = true
     metrics_port    = 9102
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
     imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
@@ -1759,7 +1786,6 @@ test "static metrics ports above the dynamic port range fit" {
   values = {
     metrics_enabled = true
     metrics_port    = 32001
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -1773,7 +1799,6 @@ test "a metrics port in the dynamic port range is refused" {
   values = {
     metrics_enabled = true
     metrics_port    = 19999
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -1784,7 +1809,6 @@ test "a metrics port among the local ports is refused" {
   values = {
     metrics_enabled = true
     metrics_port    = 18999
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -1795,7 +1819,6 @@ test "a metrics port on the link port is refused" {
   values = {
     metrics_enabled = true
     metrics_port    = 8442
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -1805,7 +1828,6 @@ test "a metrics port on the link port is refused" {
 test "a metrics port is free without metrics" {
   values = {
     metrics_port = 20000
-    peers        = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports      = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -1817,8 +1839,8 @@ test "a metrics port is free without metrics" {
 
 test "a metrics service that is an import is refused" {
   values = {
+    exports         = []
     metrics_enabled = true
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     imports         = [{ peer = "us", service = "db", local_name = "region-link-out-metrics", addresses = ["192.0.2.10:8443"] }]
   }
 
@@ -1829,125 +1851,57 @@ test "a metrics service name past 63 characters is refused" {
   values = {
     metrics_enabled = true
     service_name    = "a${join("", [for n in range(55) : "b"])}"
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
   expect_error = "service_name and outbound_service have at most 55 characters"
 }
 
-# The peers' CA bundles are a Variable, not a part of the job: a new bundle
-# changes the Variable only, and the job and its allocations stay.
+# The link table is a Variable per direction, not a part of the job: a link
+# change rewrites the Variable only, and the job and its allocations stay.
 
-test "the job holds no CA bundle" {
-  values = {
-    peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nUSROOTONE\n-----END CERTIFICATE-----\n" }
-      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nAPROOTONE\n-----END CERTIFICATE-----\n" }
-    }
-    exports = [{ name = "db", service = "postgres", peers = ["us", "ap"] }]
-    imports = [{ peer = "ap", service = "kv", addresses = ["192.0.2.20:8443"] }]
-  }
-
-  assert {
-    condition     = length(regexall("ROOTONE|BEGIN CERTIFICATE", jsonencode(resource.job["region-link"]))) == 0
-    error_message = "no text of a CA bundle is in the job, its templates included"
-  }
-
-  assert {
-    condition = length(regexall("ROOTONE|BEGIN CERTIFICATE", jsonencode([
-      output.inbound_envoy_config, output.outbound_envoy_config, output.peer_ca_secrets,
-    ]))) == 0
-    error_message = "no text of a CA bundle is in the Envoy files"
-  }
-}
-
-test "the Variable has one item per peer" {
+test "the Variables are at the paths of the groups" {
   namespace = "links"
 
   values = {
     job_name = "rl"
-    peers = {
-      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
-      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n" }
-      jp = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIID\n-----END CERTIFICATE-----\n" }
-    }
-    exports = [{ name = "db", service = "postgres", peers = ["us", "ap"] }]
+    exports  = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports  = [{ peer = "us", service = "kv", addresses = ["192.0.2.20:8443"] }]
   }
 
   assert {
     condition = (
-      resource.variable["peer-cas"].path == "nomad/jobs/rl" &&
-      output.peer_ca_variable == "nomad/jobs/rl"
+      resource.variable["links"]["inbound"].path == "nomad/jobs/rl/inbound" &&
+      resource.variable["links"]["outbound"].path == "nomad/jobs/rl/outbound" &&
+      output.link_variables == { inbound = "nomad/jobs/rl/inbound", outbound = "nomad/jobs/rl/outbound" }
     )
-    error_message = "the Variable is at the path of the job, which its tasks read by their workload identity"
+    error_message = "each direction's Variable is at nomad/jobs/<job>/<group>, which the tasks of the group read by their workload identity"
   }
 
   assert {
-    condition = resource.variable["peer-cas"].items == {
-      us = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
-      ap = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n"
-      jp = "-----BEGIN CERTIFICATE-----\nMIID\n-----END CERTIFICATE-----\n"
-    }
-    error_message = "one item per peer, its CA bundle"
+    condition = alltrue(flatten([
+      for g in ["inbound", "outbound"] : [
+        for t in resource.job["region-link"].group[g].task.link.template :
+        trimprefix(t.data, "{{ with nomadVar \"nomad/jobs/rl/${g}\" }}") != t.data if can(regex("/xds/", t.destination))
+      ]
+    ]))
+    error_message = "each group's task reads the Variable of its own group"
   }
 
   assert {
-    condition     = !issensitive(resource.variable["peer-cas"].items.us)
-    error_message = "the bundles are public, not secret items"
-  }
-
-  assert {
-    condition = [
-      for t in resource.job["region-link"].group.inbound.task.link.template : t.data if t.destination == "local/peers/us.pem"
-    ] == ["{{ with nomadVar \"nomad/jobs/rl\" }}{{ (index . \"us\").Value }}{{ end }}"]
-    error_message = "the task reads the bundle from the Variable at the job's path"
+    condition     = !issensitive(resource.variable["links"]["inbound"].items.listeners)
+    error_message = "the link table is public, not secret items"
   }
 }
 
-test "the SDS file of a peer's bundle" {
+test "a direction without links has no Variable" {
   values = {
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
-    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
   assert {
-    condition = output.peer_ca_secrets.us == {
-      resources = [{
-        "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
-        name    = "peer-ca-us"
-        validation_context = {
-          trusted_ca        = { filename = "${runtime_env("NORCA_TASK_DIR")}/peers/us.pem" }
-          watched_directory = { path = "${runtime_env("NORCA_TASK_DIR")}/peers" }
-        }
-      }]
-    }
-    error_message = "the secret peer-ca-<peer> names the bundle's file and watches the directory of the bundles"
-  }
-
-  assert {
-    condition = alltrue([
-      for g in ["inbound", "outbound"] :
-      [for t in resource.job["region-link"].group[g].task.link.template : [t.data, contains(keys(t), "change_mode")] if t.destination == "local/envoy/peer-ca-us.json"] == [[jsonencode(output.peer_ca_secrets.us), false]]
-    ])
-    error_message = "each group's task writes the SDS file of the peer, a part of the job (default change mode)"
-  }
-
-  assert {
-    condition = alltrue([
-      for g in ["inbound", "outbound"] :
-      [for t in resource.job["region-link"].group[g].task.link.template : t.change_mode if t.destination == "local/peers/us.pem"] == ["noop"]
-    ])
-    error_message = "a new bundle restarts nothing: Envoy reads it again through SDS"
-  }
-
-  assert {
-    condition = (
-      !contains(keys(output.inbound_envoy_config.static_resources.listeners[0].filter_chains[0].transport_socket.typed_config.common_tls_context), "validation_context") &&
-      !contains(keys(output.outbound_envoy_config.static_resources.clusters[0].transport_socket.typed_config.common_tls_context), "validation_context")
-    )
-    error_message = "no static trusted CA: only the combined validation context"
+    condition     = keys(resource.variable["links"]) == ["inbound"]
+    error_message = "only the inbound direction has a Variable"
   }
 }
 
@@ -1955,7 +1909,6 @@ test "a link port in the dynamic port range on a host network is refused" {
   values = {
     port         = 20443
     host_network = "public"
-    peers        = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports      = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -1965,7 +1918,6 @@ test "a link port in the dynamic port range on a host network is refused" {
 test "a link port in the dynamic port range on the default network fits" {
   values = {
     port    = 20443
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -1980,7 +1932,6 @@ test "a static metrics port in the dynamic port range on a host network is refus
     host_network    = "public"
     metrics_enabled = true
     metrics_port    = 20100
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -1991,7 +1942,6 @@ test "the admin interface follows local_port_base" {
   values = {
     metrics_enabled = true
     local_port_base = 12000
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
     imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
@@ -2019,7 +1969,6 @@ test "a static metrics port on the admin port is refused" {
   values = {
     metrics_enabled = true
     metrics_port    = 19091
-    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -2029,7 +1978,6 @@ test "a static metrics port on the admin port is refused" {
 test "a link port on the admin port is refused" {
   values = {
     port    = 19091
-    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
     exports = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
@@ -2038,7 +1986,7 @@ test "a link port on the admin port is refused" {
 
 test "an import of IP addresses tries each gateway, at most three" {
   values = {
-    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [
       { peer = "us", service = "a", addresses = ["192.0.2.10:8443"] },
       { peer = "us", service = "b", addresses = ["192.0.2.10:8443", "192.0.2.11:8443"] },
@@ -2048,7 +1996,7 @@ test "an import of IP addresses tries each gateway, at most three" {
 
   assert {
     condition = [
-      for l in output.outbound_envoy_config.static_resources.listeners : l.filter_chains[0].filters[0].typed_config.max_connect_attempts
+      for l in output.link_tables.outbound.listeners.resources : l.filter_chains[0].filters[0].typed_config.max_connect_attempts
     ] == [1, 2, 3]
     error_message = "one attempt per gateway address, at most three"
   }
@@ -2056,7 +2004,7 @@ test "an import of IP addresses tries each gateway, at most three" {
 
 test "an import with a DNS name tries three times" {
   values = {
-    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = []
     imports = [
       { peer = "us", service = "a", addresses = ["gw.us.example:8443"] },
       { peer = "us", service = "b", addresses = ["192.0.2.10:8443", "gw.us.example:8443"] },
@@ -2066,8 +2014,286 @@ test "an import with a DNS name tries three times" {
 
   assert {
     condition = [
-      for l in output.outbound_envoy_config.static_resources.listeners : l.filter_chains[0].filters[0].typed_config.max_connect_attempts
+      for l in output.link_tables.outbound.listeners.resources : l.filter_chains[0].filters[0].typed_config.max_connect_attempts
     ] == [3, 3, 3]
     error_message = "a DNS name may resolve to several gateways: three attempts"
+  }
+}
+
+# 0.2.0: the peers trust the region link CA, the link table is in the
+# Variables nomad/jobs/<job>/<group>, and the job holds only what the
+# module's settings fix.
+
+test "no ca_bundle anywhere" {
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports = [{ peer = "us", service = "kv", addresses = ["192.0.2.20:8443"] }]
+  }
+
+  assert {
+    condition     = keys(resource.variable) == ["links"]
+    error_message = "the Variables of the release are the link tables only: no Variable of peer CA bundles"
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for g in values(resource.job["region-link"].group) : [
+        for t in g.task.link.template : !can(regex("peers/|peer-ca", t.destination))
+      ]
+    ]))
+    error_message = "no task writes a per-peer CA file or SDS file"
+  }
+
+  assert {
+    condition     = length(regexall("ca_bundle|peer-ca|BEGIN CERTIFICATE", jsonencode([resource.job["region-link"], resource.variable]))) == 0
+    error_message = "neither the job nor a Variable names a peer CA"
+  }
+}
+
+test "ca_bundle is refused" {
+  values = {
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  expect_error = "ca_bundle is gone in 0.2.0: links trust the region link CA"
+}
+
+test "peers default from the links" {
+  region = "ap"
+
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["eu"] }]
+    imports = [{ peer = "us", service = "kv", addresses = ["192.0.2.20:8443"] }]
+  }
+
+  assert {
+    condition     = output.peer_spiffe_outbound["eu"] == "spiffe://eu.link/ns/default/job/region-link/group/outbound"
+    error_message = "the peer of an export is admitted by the link identity of its default outbound group"
+  }
+
+  assert {
+    condition     = output.peer_spiffe_inbound["us"] == "spiffe://us.link/ns/default/job/region-link/group/inbound"
+    error_message = "the peer of an import is verified by the link identity of its default inbound group"
+  }
+
+  assert {
+    condition     = keys(output.peer_spiffe_inbound) == ["eu", "us"] && keys(output.peer_spiffe_outbound) == ["eu", "us"]
+    error_message = "the peer regions are those the exports and imports name"
+  }
+}
+
+test "an own region name with a dot is refused" {
+  region = "eu.west"
+
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  expect_error = "is not one DNS label of letters, digits and -"
+}
+
+test "an own region name with an underscore is refused" {
+  region = "us_east"
+
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["eu"] }]
+  }
+
+  expect_error = "is not one DNS label of letters, digits and -"
+}
+
+test "a peer region name with a dot is refused" {
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["eu.west"] }]
+  }
+
+  expect_error = "is not one DNS label of letters, digits and -"
+}
+
+test "a peer region name with an underscore is refused" {
+  values = {
+    exports = []
+    imports = [{ peer = "us_east", service = "db", local_name = "us-east-db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  expect_error = "is not one DNS label of letters, digits and -"
+}
+
+# The job is the same with one peer of an export and with two: a peer added
+# changes the Variable nomad/jobs/<job>/inbound only. A test sees one
+# render, so both tests check the job against the same length and find no
+# text of the link table in it; the Variables differ.
+
+test "the link table is in the Variable" {
+  region = "eu"
+
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  assert {
+    condition = (
+      resource.variable["links"]["inbound"].path == "nomad/jobs/region-link/inbound" &&
+      keys(resource.variable["links"]["inbound"].items) == ["clusters", "listeners"]
+    )
+    error_message = "the inbound link table is the Variable nomad/jobs/<job>/inbound, with the items listeners and clusters"
+  }
+
+  assert {
+    condition = [
+      for fc in jsondecode(resource.variable["links"]["inbound"].items.listeners).resources[0].filter_chains : fc.filter_chain_match.server_names
+    ] == [["db.us.eu.link"]]
+    error_message = "the Variable holds the chain of the peer"
+  }
+
+  assert {
+    condition     = strlen(jsonencode(resource.job["region-link"])) == 4394
+    error_message = "the job has the length of the job with two peers (the test below)"
+  }
+
+  assert {
+    condition     = length(regexall("spiffe://|db\\.us\\.eu\\.link", jsonencode(resource.job["region-link"]))) == 0
+    error_message = "the job holds no SNI name and no SPIFFE ID of a peer"
+  }
+}
+
+test "a peer added to an export changes only the Variable" {
+  region = "eu"
+
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["us", "ap"] }]
+  }
+
+  assert {
+    condition = [
+      for fc in jsondecode(resource.variable["links"]["inbound"].items.listeners).resources[0].filter_chains : fc.filter_chain_match.server_names
+    ] == [["db.us.eu.link"], ["db.ap.eu.link"]]
+    error_message = "the Variable holds a chain per peer"
+  }
+
+  assert {
+    condition     = strlen(jsonencode(resource.job["region-link"])) == 4394
+    error_message = "the job has the length of the job with one peer (the test above)"
+  }
+
+  assert {
+    condition     = length(regexall("spiffe://|db\\.(us|ap)\\.eu\\.link", jsonencode(resource.job["region-link"]))) == 0
+    error_message = "the job holds no SNI name and no SPIFFE ID of a peer"
+  }
+}
+
+test "a pinned export port is used" {
+  values = {
+    exports = [
+      { name = "a", service = "sa", peers = ["us"] },
+      { name = "b", service = "sb", peers = ["us"], local_port = 19050 },
+      { name = "c", service = "sc", peers = ["us"] },
+    ]
+  }
+
+  assert {
+    condition     = [for c in output.export_chains : c.upstream_port] == [19001, 19050, 19003]
+    error_message = "a pinned local_port is used, the others stay local_port_base + 1 + their index"
+  }
+
+  assert {
+    condition     = [for u in values(resource.job["region-link"].group.inbound.service[1].mtls.upstream) : u.local_port] == [19001, 19050, 19003]
+    error_message = "the sidecar upstreams listen on the same ports"
+  }
+}
+
+test "removing a middle export with pinned ports moves nothing" {
+  # Before: a, b, c on 19001, 19002, 19003, with c pinned to 19003. After b
+  # is removed, c keeps its port and its upstream.
+  values = {
+    exports = [
+      { name = "a", service = "sa", peers = ["us"] },
+      { name = "c", service = "sc", peers = ["us"], local_port = 19003 },
+    ]
+  }
+
+  assert {
+    condition = (
+      [for c in output.export_chains : c.upstream_port] == [19001, 19003] &&
+      resource.job["region-link"].group.inbound.service[1].mtls.upstream["export-c"].local_port == 19003
+    )
+    error_message = "c keeps its port: its sidecar listener is not replaced"
+  }
+
+  assert {
+    condition = [
+      for c in jsondecode(resource.variable["links"]["inbound"].items.clusters).resources :
+      [c.name, c.load_assignment.endpoints[0].lb_endpoints[0].endpoint.address.socket_address.port_value]
+    ] == [["export_a", 19001], ["export_c", 19003]]
+    error_message = "the cluster of an export goes to its port"
+  }
+}
+
+test "a pinned export port outside the export ports is refused" {
+  values = {
+    exports = [{ name = "a", service = "sa", peers = ["us"], local_port = 19090 }]
+  }
+
+  expect_error = "exports[].local_port is outside local_port_base + 1 to local_port_base + 89"
+}
+
+test "two exports on one port are refused" {
+  values = {
+    exports = [
+      { name = "a", service = "sa", peers = ["us"] },
+      { name = "b", service = "sb", peers = ["us"], local_port = 19001 },
+    ]
+  }
+
+  expect_error = "two exports have the same local port"
+}
+
+test "a link table past 64 KiB is refused" {
+  values = {
+    exports = [for n in range(60) : { name = "export-${n}", service = "service-${n}", peers = ["us"] }]
+  }
+
+  expect_error = "more than the 64 KiB a Variable holds"
+}
+
+test "40 export chains fit" {
+  values = {
+    exports = [for n in range(40) : { name = "export-${n}", service = "service-${n}", peers = ["us"] }]
+  }
+
+  assert {
+    condition     = length(output.export_chains) == 40
+    error_message = "40 export chains fit in the Variable"
+  }
+}
+
+test "the job runs on clients with link certificates" {
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  # The constraint block, written once, reads as an object.
+  assert {
+    condition = (
+      resource.job["region-link"].constraint.attribute == runtime("attr.norca.mtls.link") &&
+      resource.job["region-link"].constraint.operator == "is_set"
+    )
+    error_message = "the job constrains attr.norca.mtls.link is_set"
+  }
+}
+
+test "the link attribute constraint stays next to placement constraints" {
+  values = {
+    constraints = [{ attribute = "$${meta.gateway}", value = "true" }]
+    exports     = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  assert {
+    condition = [for c in resource.job["region-link"].constraint : [c.attribute, c.operator]] == [
+      [runtime("attr.norca.mtls.link"), "is_set"],
+      ["$${meta.gateway}", "="],
+    ]
+    error_message = "the job constrains attr.norca.mtls.link is_set, then the placement constraints"
   }
 }

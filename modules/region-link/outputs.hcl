@@ -3,50 +3,55 @@
 
 output "export_chains" {
   value       = local.export_chains
-  description = "One link per export and peer: the export, the peer region, the SNI name the peer calls it by (<export>.<peer>.<this region>.link), the peer's CA file and the local port of the export."
+  description = "One link per export and peer: the export, the peer region (lower case), the SNI name the peer calls it by (<export>.<peer>.<this region>.link), the link SPIFFE ID of the peer's outbound group it admits, and the local port of the export."
 }
 
 output "import_routes" {
   value       = local.import_routes
-  description = "One route per import: the peer region, the service it exports, the local service name, its local port, the SNI name (<service>.<this region>.<peer>.link), the peer's link gateway addresses and CA file, and the connection attempts of a link (one per address, at most three; three when an address is a DNS name)."
+  description = "One route per import: the peer region (lower case), the service it exports, the local service name, its local port, the SNI name (<service>.<this region>.<peer>.link), the peer's link gateway addresses, the link SPIFFE ID of the peer's inbound group it verifies, and the connection attempts of a link (one per address, at most three; three when an address is a DNS name)."
 }
 
-output "peer_trust_domain" {
-  value       = local.peer_trust_domain
-  description = "The trust domain of each peer region."
+output "link_trust_domain" {
+  value       = local.link_trust_domain
+  description = "The link trust domain of this region and of each peer region: <lower-case region>.link, under the region link CA."
 }
 
 output "peer_spiffe_outbound" {
   value       = local.peer_spiffe_outbound
-  description = "The SPIFFE ID of each peer's link client (its outbound group), which this region admits."
+  description = "The link SPIFFE ID of each peer's link client (its outbound group), which this region admits."
 }
 
 output "peer_spiffe_inbound" {
   value       = local.peer_spiffe_inbound
-  description = "The SPIFFE ID of each peer's link gateway (its inbound group), which this region verifies when it calls."
+  description = "The link SPIFFE ID of each peer's link gateway (its inbound group), which this region verifies when it calls."
 }
 
 output "inbound_envoy_config" {
-  value       = local.envoy_inbound
-  description = "For review (rigger module render) and the tests: the configuration of the inbound link Envoy, which its task writes as local/envoy/inbound.json: the link listener with one filter chain per export and peer, and a cluster per export; with metrics_enabled the admin interface and the metrics listener."
+  value       = local.envoy_bootstrap.inbound
+  description = "For review (rigger module render) and the tests: the bootstrap of the inbound link Envoy, which its task writes as local/envoy/inbound.json: the node, LDS and CDS from the files of local/envoy/xds, and with metrics_enabled the admin interface and the metrics listener."
 }
 
 output "outbound_envoy_config" {
-  value       = local.envoy_outbound
-  description = "For review (rigger module render) and the tests: the configuration of the outbound link Envoy, which its task writes as local/envoy/outbound.json: a listener on 127.0.0.1 and the local port of each import, and a cluster per import to the peer's link gateways over mTLS; with metrics_enabled the admin interface and the metrics listener."
+  value       = local.envoy_bootstrap.outbound
+  description = "For review (rigger module render) and the tests: the bootstrap of the outbound link Envoy, which its task writes as local/envoy/outbound.json: the node, LDS and CDS from the files of local/envoy/xds, and with metrics_enabled the admin interface and the metrics listener."
 }
 
-output "envoy_cert_secret" {
-  value       = local.envoy_sds_cert
-  description = "For review (rigger module render) and the tests: the SDS file of the workload certificate of a link Envoy, local/envoy/sds-cert.json: the certificate and key of the mtls hook, read again when their directory changes."
+output "link_tables" {
+  value       = local.link_tables
+  description = "For review and the tests: per direction with links, the LDS (listeners) and CDS (clusters) resources of its link Envoy, as the Variable nomad/jobs/<job_name>/<direction> holds them; @@NORCA_TASK_DIR@@ is the task's directory, which the templates fill in."
 }
 
-output "peer_ca_secrets" {
-  value       = local.envoy_peer_ca_secret
-  description = "For review (rigger module render) and the tests: per peer, the SDS file of its CA bundle, local/envoy/peer-ca-<peer>.json: the bundle's file local/peers/<peer>.pem (written from the Variable nomad/jobs/<job_name>), read again when the directory of the bundles changes."
+output "link_variables" {
+  value       = { for d, v in local.link_variables : d => v.path }
+  description = "The path of the Variable of each direction with links: nomad/jobs/<job_name>/inbound and nomad/jobs/<job_name>/outbound, which the tasks of the group read by their workload identity."
 }
 
-output "peer_ca_variable" {
-  value       = local.peer_ca_variable
-  description = "The path of the Variable with the peers' CA bundles, one item per peer: the job's own path, which its tasks read by their workload identity."
+output "envoy_link_cert_secret" {
+  value       = local.envoy_link_cert_secret
+  description = "For review and the tests: the SDS file of the link certificate, local/envoy/sds-link-cert.json: the certificate (leaf and intermediate) and key of the mtls hook, read again when their directory changes."
+}
+
+output "envoy_link_bundle_secret" {
+  value       = local.envoy_link_bundle_secret
+  description = "For review and the tests: the SDS file of the link bundle, local/envoy/sds-link-bundle.json: the root of the region link CA, read again when its directory changes."
 }

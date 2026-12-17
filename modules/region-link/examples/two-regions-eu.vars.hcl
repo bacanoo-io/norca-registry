@@ -13,6 +13,10 @@
 # Intentions in eu: region-link -> orders-api (us's link reaches the API),
 # and <caller> -> us-db for each local service that calls us's PostgreSQL
 # through an upstream of its sidecar (service = "us-db").
+#
+# Both regions have the region link CA installed (the deployer's
+# region_links, or norca mtls link-ca): no CA is given here, and us runs its
+# release with the default namespace, job and groups, so peers is not needed.
 
 exports = [
   { name = "api", service = "orders-api", peers = ["us"] },
@@ -22,24 +26,3 @@ imports = [
   # us's link gateways; local_name defaults to us-db.
   { peer = "us", service = "db", addresses = ["gw1.us.example.net:8443"] },
 ]
-
-peers = {
-  us = {
-    # Placeholder: a throwaway self-signed certificate, not the roots of a
-    # region. Put the output of `norca mtls roots -pem` in region us here.
-    ca_bundle = <<-EOT
-      -----BEGIN CERTIFICATE-----
-      MIIByDCCAW2gAwIBAgIUNXfcspxNXr1NUNRN17LzBB4tVG8wCgYIKoZIzj0EAwIw
-      OTE3MDUGA1UEAwwuZXhhbXBsZSBwbGFjZWhvbGRlciwgbm90IGEgQ0Egb2YgYSBy
-      ZWdpb24gKHVzKTAeFw0yNjEyMTcxMjQzNDVaFw0zNjEyMTQxMjQzNDVaMDkxNzA1
-      BgNVBAMMLmV4YW1wbGUgcGxhY2Vob2xkZXIsIG5vdCBhIENBIG9mIGEgcmVnaW9u
-      ICh1cykwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQYhWybuKoH+9Ch/pUi4XtK
-      IjZki88U0Nm0EqFEIt4+8+rzgfmBUDHa1BflG17m+BpZmCIMgtvM2ZI5B+mHJ2QQ
-      o1MwUTAdBgNVHQ4EFgQU0WgQFYfdn1zTI3n0xBHRaZw9lDowHwYDVR0jBBgwFoAU
-      0WgQFYfdn1zTI3n0xBHRaZw9lDowDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQD
-      AgNJADBGAiEApMlGqMWynwkUrLuqFsoMKlxRgv8WQc71LDN5jcwg/KACIQCro+fG
-      Yzus9IOyjd3w9GWF8lKDmM/ArQ6NU0XXEgaeAg==
-      -----END CERTIFICATE-----
-    EOT
-  }
-}

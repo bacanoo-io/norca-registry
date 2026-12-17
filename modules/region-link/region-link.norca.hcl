@@ -3,7 +3,13 @@
 
 # The link job of the region, in the namespace of the release. Each
 # direction is a group of its own, so each has its own workload identity:
-# spiffe://<trust domain>/ns/<namespace>/job/<job>/group/<group>.
+# spiffe://<trust domain>/ns/<namespace>/job/<job>/group/<group>, and its
+# own link identity spiffe://<region>.link/ns/<namespace>/job/<job>/group/<group>.
+#
+# The job holds what the module's settings fix: the groups, the ports, the
+# services, the Envoy bootstrap and a fixed set of templates. The link table
+# (which exports, peers and imports) is in the Variables of links.var.hcl,
+# which Envoy applies while running: a link change replaces no allocation.
 job "region-link" {
   id          = var.job_name
   name        = var.job_name
@@ -11,6 +17,14 @@ job "region-link" {
   datacenters = module.placement.datacenters
   node_pool   = module.placement.node_pool
   type        = "service"
+
+  # Only clients that write link certificates (mtls { link = true }), the
+  # Envoy RBAC file of the intentions and in-place sidecar upstreams
+  # advertise this attribute.
+  constraint {
+    attribute = runtime("attr.norca.mtls.link")
+    operator  = "is_set"
+  }
 
   dynamic "constraint" {
     for_each = module.placement.constraints
@@ -77,6 +91,9 @@ job "region-link" {
 
           mtls {
             mode = service.value.mtls
+            # The link certificate of the group, for the services that face
+            # the peers; null leaves the attribute out of the others.
+            link = service.value.link ? true : null
 
             dynamic "upstream" {
               for_each = service.value.upstreams
@@ -135,36 +152,17 @@ job "region-link" {
           memory = var.envoy_resources.memory
         }
 
-        template {
-          destination = "local/envoy/${group.key}.json"
-          data        = jsonencode(group.value.envoy)
-        }
-
-        template {
-          destination = "local/envoy/sds-cert.json"
-          data        = jsonencode(local.envoy_sds_cert)
-        }
-
-        # For each peer the direction links with: its SDS file (a part of
-        # the job) and its CA bundle from the Variable. A new bundle changes
-        # only that file (noop: no restart, no signal); Envoy watches the
-        # directory.
+        # The bootstrap and the SDS files, fixed by the module's settings;
+        # then the LDS and CDS files of local/envoy/xds from the Variable of
+        # the direction (noop: no restart, no signal; Envoy watches the
+        # directory and applies the link table while running).
         dynamic "template" {
-          for_each = group.value.peers
+          for_each = group.value.files
 
           content {
-            destination = local.peer_ca_sds_name[template.value]
-            data        = jsonencode(local.envoy_peer_ca_secret[template.value])
-          }
-        }
-
-        dynamic "template" {
-          for_each = group.value.peers
-
-          content {
-            destination = local.peer_ca_file[template.value]
-            data        = local.peer_ca_template[template.value]
-            change_mode = "noop"
+            destination = template.value.destination
+            data        = template.value.data
+            change_mode = template.value.change_mode
           }
         }
       }
