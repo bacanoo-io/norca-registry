@@ -540,6 +540,15 @@ rule "local_ports_not_dynamic" {
   error_message = "the local ports (local_port_base to local_port_base + 99 + the number of imports) overlap 20000-32000, the default dynamic port range of the clients, where the injected sidecars listen in the same network namespace: choose local_port_base below 20000 - 99 - the number of imports, or above 32000."
 }
 
+# On another host network than the default one, the scheduler does not
+# keep the dynamic ports of the default network (the sidecars', the
+# metrics') away from the link port's number, and both listen in the one
+# network namespace of the group.
+rule "link_port_not_dynamic_on_host_network" {
+  condition     = var.host_network == "" || var.port < 20000 || var.port > 32000
+  error_message = "with host_network, port is in 20000-32000, the default dynamic port range of the clients, where a dynamic port of the default network can have the same number in the group's network namespace: choose a link port below 20000 or above 32000."
+}
+
 rule "link_port_not_local" {
   condition     = var.port < var.local_port_base || var.port >= var.local_port_base + 100 + length(var.imports)
   error_message = "port is one of the local ports (local_port_base to local_port_base + 99 + the number of imports): the link port is published on the node, the local ports never are."

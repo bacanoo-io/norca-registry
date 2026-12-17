@@ -810,21 +810,25 @@ test "one chain per export and peer" {
   assert {
     condition = [
       for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains :
-      fc.transport_socket.typed_config.common_tls_context.validation_context.trusted_ca.filename
-    ] == ["${runtime_env("NORCA_TASK_DIR")}/peers/us.pem", "${runtime_env("NORCA_TASK_DIR")}/peers/ap.pem", "${runtime_env("NORCA_TASK_DIR")}/peers/us.pem"]
-    error_message = "each chain trusts its peer's CA file only"
+      fc.transport_socket.typed_config.common_tls_context.combined_validation_context.validation_context_sds_secret_config
+      ] == [
+      { name = "peer-ca-us", sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/peer-ca-us.json" }, resource_api_version = "V3" } },
+      { name = "peer-ca-ap", sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/peer-ca-ap.json" }, resource_api_version = "V3" } },
+      { name = "peer-ca-us", sds_config = { path_config_source = { path = "${runtime_env("NORCA_TASK_DIR")}/envoy/peer-ca-us.json" }, resource_api_version = "V3" } },
+    ]
+    error_message = "each chain trusts its peer's CA bundle only, through the peer's SDS file"
   }
 
   assert {
     condition = [
       for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains :
-      fc.transport_socket.typed_config.common_tls_context.validation_context.match_typed_subject_alt_names
+      fc.transport_socket.typed_config.common_tls_context.combined_validation_context.default_validation_context
       ] == [
-      [{ san_type = "URI", matcher = { exact = "spiffe://us.norca/ns/default/job/region-link/group/outbound" } }],
-      [{ san_type = "URI", matcher = { exact = "spiffe://ap.norca/ns/links/job/rl/group/outbound" } }],
-      [{ san_type = "URI", matcher = { exact = "spiffe://us.norca/ns/default/job/region-link/group/outbound" } }],
+      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://us.norca/ns/default/job/region-link/group/outbound" } }] },
+      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://ap.norca/ns/links/job/rl/group/outbound" } }] },
+      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://us.norca/ns/default/job/region-link/group/outbound" } }] },
     ]
-    error_message = "each chain admits exactly the SPIFFE ID of its peer's outbound group"
+    error_message = "each chain admits exactly the SPIFFE ID of its peer's outbound group, static in the configuration"
   }
 
   assert {
@@ -945,12 +949,12 @@ test "each peer CA is its own file" {
 
   assert {
     condition = {
-      for t in resource.job["region-link"].group.inbound.task.link.template : t.destination => t.data if can(regex("^local/peers/", t.destination))
+      for t in resource.job["region-link"].group.inbound.task.link.template : t.destination => [t.data, t.change_mode] if can(regex("^local/peers/", t.destination))
       } == {
-      "local/peers/us.pem" = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
-      "local/peers/ap.pem" = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n"
+      "local/peers/us.pem" = ["{{ with nomadVar \"nomad/jobs/region-link\" }}{{ (index . \"us\").Value }}{{ end }}", "noop"]
+      "local/peers/ap.pem" = ["{{ with nomadVar \"nomad/jobs/region-link\" }}{{ (index . \"ap\").Value }}{{ end }}", "noop"]
     }
-    error_message = "one file per peer an export names, with its bundle"
+    error_message = "one file per peer an export names, its item of the Variable, written without a restart"
   }
 }
 
@@ -1147,18 +1151,18 @@ test "an import goes to the peer gateway" {
   assert {
     condition = [
       for c in output.outbound_envoy_config.static_resources.clusters :
-      c.transport_socket.typed_config.common_tls_context.validation_context.trusted_ca.filename
-    ] == ["${runtime_env("NORCA_TASK_DIR")}/peers/us.pem", "${runtime_env("NORCA_TASK_DIR")}/peers/ap.pem"]
-    error_message = "each import trusts its peer's CA file only"
+      c.transport_socket.typed_config.common_tls_context.combined_validation_context.validation_context_sds_secret_config.name
+    ] == ["peer-ca-us", "peer-ca-ap"]
+    error_message = "each import trusts its peer's CA bundle only, through the peer's SDS secret"
   }
 
   assert {
     condition = [
       for c in output.outbound_envoy_config.static_resources.clusters :
-      c.transport_socket.typed_config.common_tls_context.validation_context.match_typed_subject_alt_names
+      c.transport_socket.typed_config.common_tls_context.combined_validation_context.default_validation_context
       ] == [
-      [{ san_type = "URI", matcher = { exact = "spiffe://us.norca/ns/default/job/region-link/group/inbound" } }],
-      [{ san_type = "URI", matcher = { exact = "spiffe://ap.norca/ns/links/job/rl/group/in" } }],
+      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://us.norca/ns/default/job/region-link/group/inbound" } }] },
+      { match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://ap.norca/ns/links/job/rl/group/in" } }] },
     ]
     error_message = "each import admits exactly the SPIFFE ID of its peer's inbound group"
   }
@@ -1315,8 +1319,8 @@ test "each peer CA once, in the group that needs it" {
     condition = [
       for t in resource.job["region-link"].group.inbound.task.link.template : [t.destination, t.data] if can(regex("^local/peers/", t.destination))
       ] == [
-      ["local/peers/us.pem", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"],
-      ["local/peers/ap.pem", "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n"],
+      ["local/peers/us.pem", "{{ with nomadVar \"nomad/jobs/region-link\" }}{{ (index . \"us\").Value }}{{ end }}"],
+      ["local/peers/ap.pem", "{{ with nomadVar \"nomad/jobs/region-link\" }}{{ (index . \"ap\").Value }}{{ end }}"],
     ]
     error_message = "the inbound group writes the bundle of each peer an export names, once"
   }
@@ -1325,8 +1329,8 @@ test "each peer CA once, in the group that needs it" {
     condition = [
       for t in resource.job["region-link"].group.outbound.task.link.template : [t.destination, t.data] if can(regex("^local/peers/", t.destination))
       ] == [
-      ["local/peers/us.pem", "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"],
-      ["local/peers/jp.pem", "-----BEGIN CERTIFICATE-----\nMIID\n-----END CERTIFICATE-----\n"],
+      ["local/peers/us.pem", "{{ with nomadVar \"nomad/jobs/region-link\" }}{{ (index . \"us\").Value }}{{ end }}"],
+      ["local/peers/jp.pem", "{{ with nomadVar \"nomad/jobs/region-link\" }}{{ (index . \"jp\").Value }}{{ end }}"],
     ]
     error_message = "the outbound group writes the bundle of each peer an import names, once"
   }
@@ -1346,21 +1350,33 @@ test "Envoy reads each peer CA where the task writes it" {
     ]
   }
 
-  # NORCA_TASK_DIR is the local directory of the task.
+  # NORCA_TASK_DIR is the local directory of the task: the SDS file a
+  # chain or a cluster names is a template of its task, and the bundle that
+  # SDS file names is a template of its task too.
   assert {
-    condition = sort(distinct([
-      for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains :
-      "local/${trimprefix(fc.transport_socket.typed_config.common_tls_context.validation_context.trusted_ca.filename, "${runtime_env("NORCA_TASK_DIR")}/")}"
-    ])) == sort([for t in resource.job["region-link"].group.inbound.task.link.template : t.destination if can(regex("^local/peers/", t.destination))])
-    error_message = "the inbound Envoy reads the peer CA files its task writes"
+    condition = alltrue([
+      for g, sds in {
+        inbound  = [for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains : fc.transport_socket.typed_config.common_tls_context.combined_validation_context.validation_context_sds_secret_config]
+        outbound = [for c in output.outbound_envoy_config.static_resources.clusters : c.transport_socket.typed_config.common_tls_context.combined_validation_context.validation_context_sds_secret_config]
+        } : alltrue([
+          for c in sds : length([
+            for t in resource.job["region-link"].group[g].task.link.template : t
+            if "local/${trimprefix(c.sds_config.path_config_source.path, "${runtime_env("NORCA_TASK_DIR")}/")}" == t.destination && t.data == jsonencode(output.peer_ca_secrets[trimprefix(c.name, "peer-ca-")])
+          ]) == 1
+      ])
+    ])
+    error_message = "each SDS file a chain or a cluster names is written by its task, with the secret of its peer"
   }
 
   assert {
-    condition = sort(distinct([
-      for c in output.outbound_envoy_config.static_resources.clusters :
-      "local/${trimprefix(c.transport_socket.typed_config.common_tls_context.validation_context.trusted_ca.filename, "${runtime_env("NORCA_TASK_DIR")}/")}"
-    ])) == sort([for t in resource.job["region-link"].group.outbound.task.link.template : t.destination if can(regex("^local/peers/", t.destination))])
-    error_message = "the outbound Envoy reads the peer CA files its task writes"
+    condition = alltrue([
+      for g, peers in { inbound = ["us", "ap"], outbound = ["us", "jp"] } : sort([
+        for t in resource.job["region-link"].group[g].task.link.template : t.destination if can(regex("^local/peers/", t.destination))
+        ]) == sort([
+        for p in peers : "local/${trimprefix(output.peer_ca_secrets[p].resources[0].validation_context.trusted_ca.filename, "${runtime_env("NORCA_TASK_DIR")}/")}"
+      ])
+    ])
+    error_message = "the SDS secret of each peer names the bundle file its group's task writes"
   }
 }
 
@@ -1387,8 +1403,8 @@ test "the groups differ only in their data" {
         [for t in resource.job["region-link"].group[g].task.link.template : t.destination],
       ]
       ] == [
-      ["region-link:inbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/inbound.json", ["local/envoy/inbound.json", "local/envoy/sds-cert.json", "local/peers/us.pem"]],
-      ["region-link:outbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/outbound.json", ["local/envoy/outbound.json", "local/envoy/sds-cert.json", "local/peers/us.pem"]],
+      ["region-link:inbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/inbound.json", ["local/envoy/inbound.json", "local/envoy/sds-cert.json", "local/envoy/peer-ca-us.json", "local/peers/us.pem"]],
+      ["region-link:outbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/outbound.json", ["local/envoy/outbound.json", "local/envoy/sds-cert.json", "local/envoy/peer-ca-us.json", "local/peers/us.pem"]],
     ]
     error_message = "the task of each group is of its direction's kind and reads its direction's configuration"
   }
@@ -1741,4 +1757,155 @@ test "a metrics service name past 63 characters is refused" {
   }
 
   expect_error = "service_name and outbound_service have at most 55 characters"
+}
+
+# The peers' CA bundles are a Variable, not a part of the job: a new bundle
+# changes the Variable only, and the job and its allocations stay.
+
+test "the job holds no CA bundle" {
+  values = {
+    peers = {
+      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nUSROOTONE\n-----END CERTIFICATE-----\n" }
+      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nAPROOTONE\n-----END CERTIFICATE-----\n" }
+    }
+    exports = [{ name = "db", service = "postgres", peers = ["us", "ap"] }]
+    imports = [{ peer = "ap", service = "kv", addresses = ["192.0.2.20:8443"] }]
+  }
+
+  assert {
+    condition     = length(regexall("ROOTONE|BEGIN CERTIFICATE", jsonencode(resource.job["region-link"]))) == 0
+    error_message = "no text of a CA bundle is in the job, its templates included"
+  }
+
+  assert {
+    condition = length(regexall("ROOTONE|BEGIN CERTIFICATE", jsonencode([
+      output.inbound_envoy_config, output.outbound_envoy_config, output.peer_ca_secrets,
+    ]))) == 0
+    error_message = "no text of a CA bundle is in the Envoy files"
+  }
+}
+
+test "the Variable has one item per peer" {
+  namespace = "links"
+
+  values = {
+    job_name = "rl"
+    peers = {
+      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
+      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n" }
+      jp = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIID\n-----END CERTIFICATE-----\n" }
+    }
+    exports = [{ name = "db", service = "postgres", peers = ["us", "ap"] }]
+  }
+
+  assert {
+    condition = (
+      resource.variable["peer-cas"].path == "nomad/jobs/rl" &&
+      output.peer_ca_variable == "nomad/jobs/rl"
+    )
+    error_message = "the Variable is at the path of the job, which its tasks read by their workload identity"
+  }
+
+  assert {
+    condition = resource.variable["peer-cas"].items == {
+      us = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+      ap = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n"
+      jp = "-----BEGIN CERTIFICATE-----\nMIID\n-----END CERTIFICATE-----\n"
+    }
+    error_message = "one item per peer, its CA bundle"
+  }
+
+  assert {
+    condition     = !issensitive(resource.variable["peer-cas"].items.us)
+    error_message = "the bundles are public, not secret items"
+  }
+
+  assert {
+    condition = [
+      for t in resource.job["region-link"].group.inbound.task.link.template : t.data if t.destination == "local/peers/us.pem"
+    ] == ["{{ with nomadVar \"nomad/jobs/rl\" }}{{ (index . \"us\").Value }}{{ end }}"]
+    error_message = "the task reads the bundle from the Variable at the job's path"
+  }
+}
+
+test "the SDS file of a peer's bundle" {
+  values = {
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition = output.peer_ca_secrets.us == {
+      resources = [{
+        "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
+        name    = "peer-ca-us"
+        validation_context = {
+          trusted_ca        = { filename = "${runtime_env("NORCA_TASK_DIR")}/peers/us.pem" }
+          watched_directory = { path = "${runtime_env("NORCA_TASK_DIR")}/peers" }
+        }
+      }]
+    }
+    error_message = "the secret peer-ca-<peer> names the bundle's file and watches the directory of the bundles"
+  }
+
+  assert {
+    condition = alltrue([
+      for g in ["inbound", "outbound"] :
+      [for t in resource.job["region-link"].group[g].task.link.template : [t.data, contains(keys(t), "change_mode")] if t.destination == "local/envoy/peer-ca-us.json"] == [[jsonencode(output.peer_ca_secrets.us), false]]
+    ])
+    error_message = "each group's task writes the SDS file of the peer, a part of the job (default change mode)"
+  }
+
+  assert {
+    condition = alltrue([
+      for g in ["inbound", "outbound"] :
+      [for t in resource.job["region-link"].group[g].task.link.template : t.change_mode if t.destination == "local/peers/us.pem"] == ["noop"]
+    ])
+    error_message = "a new bundle restarts nothing: Envoy reads it again through SDS"
+  }
+
+  assert {
+    condition = (
+      !contains(keys(output.inbound_envoy_config.static_resources.listeners[0].filter_chains[0].transport_socket.typed_config.common_tls_context), "validation_context") &&
+      !contains(keys(output.outbound_envoy_config.static_resources.clusters[0].transport_socket.typed_config.common_tls_context), "validation_context")
+    )
+    error_message = "no static trusted CA: only the combined validation context"
+  }
+}
+
+test "a link port in the dynamic port range on a host network is refused" {
+  values = {
+    port         = 20443
+    host_network = "public"
+    peers        = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports      = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  expect_error = "with host_network, port is in 20000-32000"
+}
+
+test "a link port in the dynamic port range on the default network fits" {
+  values = {
+    port    = 20443
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  assert {
+    condition     = resource.job["region-link"].group.inbound.network.port.link.static == 20443
+    error_message = "on the default network the scheduler keeps the dynamic ports away from the static link port"
+  }
+}
+
+test "a static metrics port in the dynamic port range on a host network is refused" {
+  values = {
+    host_network    = "public"
+    metrics_enabled = true
+    metrics_port    = 20100
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  expect_error = "metrics_port and metrics_port + 1 (the outbound group's) are in 20000-32000"
 }

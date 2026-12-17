@@ -29,10 +29,22 @@ locals {
   }
 
   # The CA bundle of a peer as a file of a link task: its name in the task's
-  # local directory, and the destination of the template that writes it.
-  # Envoy reads it as local.peer_ca_task_file.
+  # local directory, and the destination of the template that writes it
+  # from the Variable. Envoy reads it as local.peer_ca_task_file, through
+  # the SDS file local.peer_ca_sds_file.
   peer_ca_name = { for p in keys(var.peers) : p => "peers/${p}.pem" }
   peer_ca_file = { for p, n in local.peer_ca_name : p => "local/${n}" }
+
+  # The Variable with the CA bundles (peer-cas.var.hcl), one item per peer:
+  # the path of the job, which its tasks read by their workload identity.
+  peer_ca_variable = "nomad/jobs/${var.job_name}"
+
+  # The template that writes a peer's bundle from the Variable. Without the
+  # Variable, or before it is fetched, the template waits; no failure in an
+  # else branch.
+  peer_ca_template = {
+    for p in keys(var.peers) : p => "{{ with nomadVar \"${local.peer_ca_variable}\" }}{{ (index . \"${p}\").Value }}{{ end }}"
+  }
 
   # The local ports, inside the groups' network namespaces only.
   inbound_mesh_port    = var.local_port_base
@@ -94,6 +106,46 @@ locals {
   # NORCA_TASK_DIR is the task's local directory: the template destination
   # local/peers/<peer>.pem is <task dir>/peers/<peer>.pem in the task.
   peer_ca_task_file = { for p, n in local.peer_ca_name : p => "${local.task_dir}/${n}" }
+
+  # A peer's CA bundle reaches Envoy through file-based SDS: the secret
+  # peer-ca-<peer> in its own file names the bundle's file and watches the
+  # directory of the bundles. A new bundle (the template of the Variable
+  # moves the file in) is read again without a restart; established
+  # connections stay, new handshakes use the new bundle. The SDS files are
+  # a part of the job, the bundles are not.
+  peer_ca_sds_name = { for p in keys(var.peers) : p => "local/envoy/peer-ca-${p}.json" }
+
+  envoy_peer_ca_secret = {
+    for p in keys(var.peers) : p => {
+      resources = [{
+        "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
+        name    = "peer-ca-${p}"
+        validation_context = {
+          trusted_ca        = { filename = local.peer_ca_task_file[p] }
+          watched_directory = { path = "${local.task_dir}/peers" }
+        }
+      }]
+    }
+  }
+
+  # A chain or a cluster trusts its peer's bundle (from SDS) and admits
+  # exactly one SPIFFE ID (static, in the job).
+  envoy_peer_validation = {
+    for p in keys(var.peers) : p => {
+      for dir, id in { inbound = local.peer_spiffe_outbound[p], outbound = local.peer_spiffe_inbound[p] } : dir => {
+        default_validation_context = {
+          match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = id } }]
+        }
+        validation_context_sds_secret_config = {
+          name = "peer-ca-${p}"
+          sds_config = {
+            path_config_source   = { path = "${local.envoy_dir}/peer-ca-${p}.json" }
+            resource_api_version = "V3"
+          }
+        }
+      }
+    }
+  }
 
   # The peers whose CA bundles a group trusts, each once: the inbound group
   # those that an export names, the outbound group those that an import
@@ -221,13 +273,8 @@ locals {
                 require_client_certificate = true
                 common_tls_context = {
                   tls_certificate_sds_secret_configs = local.envoy_cert_sds
-                  validation_context = {
-                    trusted_ca = { filename = local.peer_ca_task_file[c.peer] }
-                    match_typed_subject_alt_names = [{
-                      san_type = "URI"
-                      matcher  = { exact = local.peer_spiffe_outbound[c.peer] }
-                    }]
-                  }
+                  # The peer's outbound group: its CA bundle and its SPIFFE ID.
+                  combined_validation_context = local.envoy_peer_validation[c.peer].inbound
                 }
               }
             }
@@ -346,13 +393,8 @@ locals {
               sni     = r.sni
               common_tls_context = {
                 tls_certificate_sds_secret_configs = local.envoy_cert_sds
-                validation_context = {
-                  trusted_ca = { filename = local.peer_ca_task_file[r.peer] }
-                  match_typed_subject_alt_names = [{
-                    san_type = "URI"
-                    matcher  = { exact = local.peer_spiffe_inbound[r.peer] }
-                  }]
-                }
+                # The peer's inbound group: its CA bundle and its SPIFFE ID.
+                combined_validation_context = local.envoy_peer_validation[r.peer].outbound
               }
             }
           }

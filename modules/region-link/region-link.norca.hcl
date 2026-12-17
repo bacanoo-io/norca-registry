@@ -145,14 +145,26 @@ job "region-link" {
           data        = jsonencode(local.envoy_sds_cert)
         }
 
-        # The CA bundle of each peer the direction links with, public, as
-        # the values give it.
+        # For each peer the direction links with: its SDS file (a part of
+        # the job) and its CA bundle from the Variable. A new bundle changes
+        # only that file (noop: no restart, no signal); Envoy watches the
+        # directory.
+        dynamic "template" {
+          for_each = group.value.peers
+
+          content {
+            destination = local.peer_ca_sds_name[template.value]
+            data        = jsonencode(local.envoy_peer_ca_secret[template.value])
+          }
+        }
+
         dynamic "template" {
           for_each = group.value.peers
 
           content {
             destination = local.peer_ca_file[template.value]
-            data        = var.peers[template.value].ca_bundle
+            data        = local.peer_ca_template[template.value]
+            change_mode = "noop"
           }
         }
       }

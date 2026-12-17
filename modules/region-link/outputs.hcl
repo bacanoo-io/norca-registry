@@ -40,3 +40,13 @@ output "envoy_cert_secret" {
   value       = local.envoy_sds_cert
   description = "For review (rigger module render) and the tests: the SDS file of the workload certificate of a link Envoy, local/envoy/sds-cert.json: the certificate and key of the mtls hook, read again when their directory changes."
 }
+
+output "peer_ca_secrets" {
+  value       = local.envoy_peer_ca_secret
+  description = "For review (rigger module render) and the tests: per peer, the SDS file of its CA bundle, local/envoy/peer-ca-<peer>.json: the bundle's file local/peers/<peer>.pem (written from the Variable nomad/jobs/<job_name>), read again when the directory of the bundles changes."
+}
+
+output "peer_ca_variable" {
+  value       = local.peer_ca_variable
+  description = "The path of the Variable with the peers' CA bundles, one item per peer: the job's own path, which its tasks read by their workload identity."
+}

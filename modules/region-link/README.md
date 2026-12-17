@@ -245,6 +245,21 @@ norca mtls roots -pem > regions/ca/us.pem     # in region us
 file, and give its text as `peers.us.ca_bundle` in the values of every
 region that links with us. The roots are public; no key leaves the region.
 
+**The bundles are a Variable, not a part of the job.** The module writes
+them into the Variable `nomad/jobs/<job_name>` in the namespace of the
+release, one item per peer (`us`, `eu`, ...). The link tasks read it by
+their workload identity, without an ACL policy, and write each bundle to
+`local/peers/<peer>.pem` without a restart (`change_mode = "noop"`). The
+link Envoys take each bundle through file-based SDS
+(`local/envoy/peer-ca-<peer>.json`, which watches `local/peers`): a new
+bundle is in force for the next TLS handshake, without a restart, and
+**established links stay**. So applying a new `ca_bundle` changes the
+Variable only: the job stays as it is and **no allocation is replaced**.
+What a link admits besides the CA, the peers, the SNI names, the SPIFFE IDs
+and the trust domains, stays in the job: a new peer, a removed peer or a
+changed `trust_domain`, `namespace`, `job` or group of a peer updates the
+job, and Norca replaces the allocations of the groups it changes.
+
 **Renewal under the same CA** needs nothing: the link Envoys read their
 certificate and key through file-based SDS and take a renewed certificate
 without a restart and without dropping a link.
@@ -255,7 +270,8 @@ steps, so that its peers trust the new CA before it signs anything:
 1. `norca mtls ca prepare` (in us): the new CA enters us's trust bundle and
    signs nothing yet. The command prints its root ID.
 2. `norca mtls roots -pem` (in us) now prints the old and the new root. Put
-   them into `peers.us.ca_bundle` of every peer and apply their releases.
+   them into `peers.us.ca_bundle` of every peer and apply their releases:
+   their Variables change, their links stay up.
 3. `norca mtls ca activate -root-id <ID>` (in us): the new CA signs, the
    clients of us issue their tasks' certificates again with it, and the old
    CA retires. The peers trust both already.
@@ -274,16 +290,18 @@ waiting for the delay, and logs a warning, so that the active CA never
 expires. `ca_activation_delay = "0"` turns the two steps off: the
 automatic rotation then activates at once.
 
-**`norca mtls ca rotate` interrupts the links**: it prepares and activates
-in one step, and the peers refuse the certificates of the new CA until
-their values hold it. A change of the trust domain is one step as well; the
-peers' `trust_domain` values change with it anyway.
+**What still interrupts links.** No step above replaces an allocation or
+closes a link. Two changes still do:
 
-Applying new values, such as a new `ca_bundle`, changes the CA files of the
-link tasks, which are templates of the job: Norca replaces the allocations
-of the groups that hold them. Connections through a replaced instance are
-closed and their clients connect again; with two or more instances
-(`inbound_count`, `outbound_count`) the others keep serving meanwhile.
+- `norca mtls ca rotate` prepares and activates in one step: the peers
+  refuse the certificates of the new CA until their values hold it. New
+  links fail until then; established links stay until they end.
+- A change of the trust domain changes the SPIFFE IDs the peers admit,
+  which are a part of their jobs: their `trust_domain` values change with
+  it, and applying them replaces the allocations of the link groups.
+  Connections through a replaced instance are closed and their clients
+  connect again; with two or more instances (`inbound_count`,
+  `outbound_count`) the others keep serving meanwhile.
 
 ## Ports
 
@@ -300,6 +318,12 @@ closed and their clients connect again; with two or more instances
   clients with another dynamic port range, choose `local_port_base` so that
   `local_port_base` to `local_port_base + 99 + <the number of imports>` is
   outside it.
+- **With `host_network`** the link port stays outside 20000-32000 as well:
+  the scheduler keeps the dynamic ports of the default network (the
+  sidecars', the dynamic metrics ports) away from the static ports of that
+  network only, and all of them listen in the group's one network
+  namespace. The module refuses a link port in 20000-32000 with
+  `host_network`.
 - **The metrics ports**, with `metrics_enabled` (see [Metrics](#metrics)).
 
 **The outbound app service in the catalog.** The service `region-link-out`
@@ -314,8 +338,11 @@ The link Envoys run with `envoy_driver` (`docker` by default, `podman`, or
 `exec` with `envoy_binary`, an Envoy installed on the nodes), in the
 network namespace of their group. Their configuration is static JSON that
 the task's templates write (`local/envoy/inbound.json` or `outbound.json`,
-`local/envoy/sds-cert.json`, `local/peers/<peer>.pem`); the certificate and
-key are the files of the mtls hook in the task's `secrets/mtls`.
+`local/envoy/sds-cert.json`, `local/envoy/peer-ca-<peer>.json`); the peers'
+CA bundles, `local/peers/<peer>.pem`, come from the Variable (see
+[CA bundles and rotation](#ca-bundles-and-rotation)); the certificate and
+key are the files of the mtls hook in the task's `secrets/mtls`. Before the
+Variable is there, the bundle templates wait, and the task does not start.
 
 The **image** and the **log level** default to the node meta of the
 injected sidecars, `norca.mtls.envoy_image` and `norca.mtls.envoy_log_level`
@@ -366,7 +393,9 @@ With `metrics_enabled = true` each link Envoy has:
 The [otel-collector module](../otel-collector/README.md) scrapes them with
 `region_link_metrics_services = ["region-link-metrics",
 "region-link-out-metrics"]` and the namespace of the release in its
-`discovery_namespaces`. The statistics are Envoy's: per export and peer
+`discovery_namespaces`. The otel-collector names the scrape job of each
+service after it, so the metrics carry `job="region-link-metrics"` and
+`job="region-link-out-metrics"`. The statistics are Envoy's: per export and peer
 (`export_<export>_<peer>`) and per import (`import_<peer>_<service>`), the
 connections, the bytes and the health of each gateway address.
 
@@ -389,7 +418,7 @@ local ports and the link port; the module refuses it otherwise.
 
 | Variable | Default | |
 | --- | --- | --- |
-| `job_name` | `region-link` | the job, in the namespace of the release; the peers name both (`peers.<region>.job`, `.namespace`) |
+| `job_name` | `region-link` | the job, in the namespace of the release; the peers name both (`peers.<region>.job`, `.namespace`). The Variable of the CA bundles is `nomad/jobs/<job_name>` |
 | `datacenters`, `node_pool`, `constraints` | `["*"]`, `""`, `[]` | placement, e.g. the pool of the gateway nodes |
 | `inbound_count`, `outbound_count` | `1`, `1` | instances of each group |
 | `distinct_hosts` | `true` | the instances of a group on different nodes |
@@ -424,9 +453,12 @@ that collide are refused with a message.
   peer, the trust domain and the identities this region admits and
   verifies.
 
+- `peer_ca_variable`: the path of the Variable with the CA bundles.
+
 For review (`rigger module render`) and the module's tests only: the Envoy
 configurations as the tasks write them, `inbound_envoy_config`,
-`outbound_envoy_config` and `envoy_cert_secret` (the SDS file).
+`outbound_envoy_config`, `envoy_cert_secret` (the SDS file of the
+certificate) and `peer_ca_secrets` (the SDS file of each peer's bundle).
 
 ## Checks
 
@@ -437,3 +469,5 @@ configurations as the tasks write them, `inbound_envoy_config`,
   with its link port, the addresses the peers' `addresses` name.
 - `norca alloc logs <alloc> link`: the link Envoy; a peer's certificate
   error shows there (`verify cert failed`).
+- `norca var get -namespace <namespace> nomad/jobs/region-link`: the peers'
+  CA bundles the link tasks use, one item per peer.
