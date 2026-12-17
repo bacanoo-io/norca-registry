@@ -506,9 +506,9 @@ rule "export_local_ports_distinct" {
 # The local name of an import is a service of this region:
 # <lower(peer)>-<service> when it is not given. Rules can't read locals, so
 # the default is written in each rule that needs it and in
-# local.import_routes; a change changes every copy.
+# local.import_local_names; a change changes every copy.
 rule "import_local_names_unique" {
-  # Same default as import_local_names_are_services, services_distinct and local.import_routes.
+  # Same default as import_local_names_are_services, services_distinct and local.import_local_names.
   condition     = length(distinct([for i in var.imports : i.local_name != "" ? i.local_name : "${lower(i.peer)}-${i.service}"])) == length(var.imports)
   error_message = "two imports have the same local_name (an empty local_name is <lower-case peer>-<service>): each import is its own local service."
 }
@@ -530,7 +530,7 @@ rule "addresses_ipv4" {
 }
 
 rule "import_local_names_are_services" {
-  # Same default as import_local_names_unique, services_distinct and local.import_routes.
+  # Same default as import_local_names_unique, services_distinct and local.import_local_names.
   condition = alltrue([
     for i in var.imports : can(regex("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$", i.local_name != "" ? i.local_name : "${lower(i.peer)}-${i.service}"))
   ])
@@ -540,7 +540,7 @@ rule "import_local_names_are_services" {
 # The services of the module, the metrics services with metrics_enabled,
 # and the imports' local names are all different services.
 rule "services_distinct" {
-  # Same default as import_local_names_unique, import_local_names_are_services and local.import_routes.
+  # Same default as import_local_names_unique, import_local_names_are_services and local.import_local_names.
   condition = (
     length(distinct(concat(
       [var.service_name, var.inbound_mesh_service, var.outbound_service],

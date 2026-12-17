@@ -117,7 +117,8 @@ security:
 ```
 
 The first `apply` creates the root in `ca_dir` (its key encrypted with the
-deployer's master key); every `apply`, `gitops run` and pass of
+deployer's master key when one is set; without one the key is written in
+the clear and `apply` warns); every `apply`, `gitops run` and pass of
 `gitops daemon` gives the region its intermediate and renews it before it
 expires. Apply one region first and commit `ca_dir` before you apply the
 next. The deployer's documentation (multi-region, security) describes the
@@ -380,12 +381,31 @@ callers' `addresses`: then the other instances carry new links while one is
 replaced.
 
 **Size.** A Variable holds at most 64 KiB, and each direction's link table
-is one Variable: about **50 export × peer chains** inbound, or about **20
-imports** outbound (an import, its chain and its cluster, takes about 3 KB
-with two gateway addresses; long names and many addresses take more). The
-module refuses a larger link table. Split the links over two releases, each
-with its own `job_name`, service names and, with exports, its own `port`;
-the peers name the second release in `peers`.
+is one Variable: about **50 export × peer chains** inbound, or about
+**18 to 20 imports** outbound (an import, its chain and its cluster, takes
+about 3.2 KB with two gateway addresses; long names and many addresses take
+more). The module refuses a larger link table.
+
+**Splitting the links means a pair of releases.** A region admits and
+verifies **one** link identity per peer region (`peers` has one entry per
+region), so a second release on one side needs a matching second release
+on the other side, and each release links only with its partner. To move
+some of eu's imports from us into a second release:
+
+- us installs a second release (say `job_name = "rl2"`) with its own
+  `port` and its own service names (`service_name`,
+  `inbound_mesh_service`, `outbound_service`), exporting the services eu
+  moves, with `peers = { eu = { job = "rl2" } }`;
+- eu installs a second release `rl2` with its own service names, importing
+  those services with `addresses` on us's second release's gateways and
+  `port`, with `peers = { us = { job = "rl2" } }`;
+- both first releases drop the moved links and keep their `peers` as they
+  are.
+
+Do not point the first release's `peers` at the second release: it would
+admit and verify only the second release's identity and cut every link of
+the first. Two releases in different namespaces work the same way, with
+`namespace` instead of `job` in `peers`.
 
 ## Upgrading from 0.1.0
 

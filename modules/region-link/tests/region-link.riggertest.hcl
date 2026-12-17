@@ -2709,7 +2709,7 @@ test "25 imports are past 64 KiB" {
     ]
   }
 
-  expect_error = "about 50 export x peer chains, or 20 imports, fit in one release"
+  expect_error = "about 50 export x peer chains, or 18 to 20 imports, fit in one release. To split the links, pair a second release here with a matching second release in each peer"
 }
 
 test "a moved export without a free port is refused with a way out" {

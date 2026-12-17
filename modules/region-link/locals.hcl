@@ -74,18 +74,22 @@ locals {
     ]
   ])
 
-  # The default local_name is the same as in the rules
-  # import_local_names_unique, import_local_names_are_services and
-  # services_distinct. The mTLS name of the local service is the SNI name
-  # its consumers' sidecars send and the DNS name they verify on the workload
+  # The local name of each import, by index. The default local_name is the
+  # same as in the rules import_local_names_unique,
+  # import_local_names_are_services and services_distinct (rules can't read
+  # locals); this is the one copy in the locals.
+  import_local_names = [for im in var.imports : im.local_name != "" ? im.local_name : "${lower(im.peer)}-${im.service}"]
+
+  # The mTLS name of an import's local service is the SNI name its
+  # consumers' sidecars send and the DNS name they verify on the workload
   # certificate of the outbound group: <service>.service.<namespace>.<region>.norca,
   # lower case, the release's namespace and region.
   import_routes = [
-    for im in var.imports : {
+    for i, im in var.imports : {
       peer        = lower(im.peer)
       service     = im.service
-      local_name  = im.local_name != "" ? im.local_name : "${lower(im.peer)}-${im.service}"
-      mtls_name   = lower("${im.local_name != "" ? im.local_name : "${lower(im.peer)}-${im.service}"}.service.${rigger.namespace}.${rigger.region}.norca")
+      local_name  = local.import_local_names[i]
+      mtls_name   = lower("${local.import_local_names[i]}.service.${rigger.namespace}.${rigger.region}.norca")
       sni         = "${im.service}.${local.region}.${lower(im.peer)}.link"
       addresses   = im.addresses
       peer_spiffe = local.peer_spiffe_inbound[lower(im.peer)]
@@ -762,5 +766,5 @@ check "link_table_size" {
   condition = alltrue([
     for d, v in local.link_variables : strlen(join("", concat(keys(v.items), values(v.items)))) <= 65536
   ])
-  error_message = "the link table of a direction is more than the 64 KiB a Variable holds (nomad/jobs/<job_name>/inbound or /outbound): about 50 export x peer chains, or 20 imports, fit in one release. Split the links over two releases, each with its own job_name and port."
+  error_message = "the link table of a direction is more than the 64 KiB a Variable holds (nomad/jobs/<job_name>/inbound or /outbound): about 50 export x peer chains, or 18 to 20 imports, fit in one release. To split the links, pair a second release here with a matching second release in each peer it links with (each with its own job_name, port and service names, and peers naming its partner release): a region admits one link identity per peer region, so pointing peers of this release at another release would cut this release's links (see the README)."
 }
