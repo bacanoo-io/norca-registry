@@ -276,7 +276,10 @@ steps, so that its peers trust the new CA before it signs anything:
    their Variables change, their links stay up.
 3. `norca mtls ca activate -root-id <ID>` (in us): the new CA signs, the
    clients of us issue their tasks' certificates again with it, and the old
-   CA retires. The peers trust both already.
+   CA retires. The peers trust both already. Activate soon: a CA prepared
+   by hand and left is activated by the leader only at two thirds of the
+   active CA's lifetime, and its own lifetime started at the preparation,
+   so the next rotation then comes early.
 4. Later, once the retired CA has left us's trust bundle (`leaf_cert_ttl`
    plus an hour after the activation), `norca mtls roots -pem` no longer
    prints it: update the peers again to drop it.
@@ -289,7 +292,8 @@ activates it `ca_activation_delay` later (default `720h`, 30 days; in the
 update the peers within that delay. When less than `leaf_cert_ttl` is left
 of the active CA, the leader activates the prepared CA early, without
 waiting for the delay, and logs a warning, so that the active CA never
-expires. `ca_activation_delay = "0"` turns the two steps off: the
+expires; with no CA prepared by then, it creates and activates the next
+one in one step, also with a warning. `ca_activation_delay = "0"` turns the two steps off: the
 automatic rotation then activates at once.
 
 **What still interrupts links.** No step above replaces an allocation or
