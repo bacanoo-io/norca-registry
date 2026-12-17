@@ -70,10 +70,11 @@ locals {
 }
 
 # The own region is a part of every SNI name, as a peer region's key is: at
-# most 63 characters, so that an SNI name stays under 255 bytes.
+# most 63 characters, so that an SNI name stays under 255 bytes, and not
+# dots only.
 check "region_name" {
-  condition     = can(regex("^[A-Za-z0-9._-]{1,63}$", rigger.region))
-  error_message = "the name of this region is not a region name (letters, digits, '.', '-', '_', at most 63 characters): it is a part of the SNI names of the links."
+  condition     = can(regex("^[A-Za-z0-9._-]{1,63}$", rigger.region)) && !can(regex("^\\.+$", rigger.region))
+  error_message = "the name of this region is not a region name (letters, digits, '.', '-', '_', at most 63 characters, not dots only): it is a part of the SNI names of the links."
 }
 
 check "no_link_to_itself" {

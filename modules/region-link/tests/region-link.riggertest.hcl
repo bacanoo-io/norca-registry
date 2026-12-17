@@ -58,6 +58,20 @@ test "an own region name of 64 characters is refused" {
   expect_error = "the name of this region is not a region name"
 }
 
+test "a region name of dots only is refused" {
+  values = {
+    peers = { "." = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+  }
+
+  expect_error = "a key of peers is made of dots only"
+}
+
+test "an own region name of dots only is refused" {
+  region = ".."
+
+  expect_error = "the name of this region is not a region name"
+}
+
 test "peers that differ in case only are refused" {
   values = {
     peers = {

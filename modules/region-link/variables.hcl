@@ -465,6 +465,13 @@ rule "peers_distinct_in_lower_case" {
   error_message = "two keys of peers differ in case only: the SNI names hold the region names in lower case."
 }
 
+# A region name of dots only gives empty SNI labels and a trust domain
+# without a name; the key_pattern can't also say so and keep its length.
+rule "peers_not_only_dots" {
+  condition     = alltrue([for p in keys(var.peers) : !can(regex("^\\.+$", p))])
+  error_message = "a key of peers is made of dots only, which is not a region name."
+}
+
 rule "ca_bundles_hold_certificates" {
   condition     = alltrue([for p in values(var.peers) : can(regex("-----BEGIN CERTIFICATE-----", p.ca_bundle))])
   error_message = "a ca_bundle of peers holds no PEM certificate (-----BEGIN CERTIFICATE-----): give the PEM text of the peer's roots, not a file name."
