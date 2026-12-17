@@ -17,6 +17,8 @@
 # Both regions have the region link CA installed (the deployer's
 # region_links, or norca mtls link-ca): no CA is given here, and us runs its
 # release with the default namespace, job and groups, so peers is not needed.
+# Were us's release in the namespace links, eu would add
+#   peers = { us = { namespace = "links" } }
 
 exports = [
   { name = "api", service = "orders-api", peers = ["us"] },

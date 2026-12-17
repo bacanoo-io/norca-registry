@@ -149,7 +149,7 @@ variable "host_network" {
 }
 
 variable "local_port_base" {
-  description = "First of the local ports inside the groups' network namespaces, never published on the node: the inbound mesh service on local_port_base, the exports on local_port_base + 1 + their index, the outbound app service on local_port_base + 90, with metrics_enabled the Envoy admin interfaces on local_port_base + 91 (127.0.0.1), the imports on local_port_base + 100 + their index. The range stays out of the dynamic port range of the clients (min_dynamic_port to max_dynamic_port, 20000 to 32000 by default): the injected sidecars listen on a dynamic port in the same network namespace."
+  description = "First of the local ports inside the groups' network namespaces, never published on the node: the inbound mesh service on local_port_base, the exports on local_port_base + 1 + their index, the outbound app service on local_port_base + 90, with metrics_enabled the Envoy admin interfaces on local_port_base + 91 (127.0.0.1), the outbound link Envoy's listener for every import on local_port_base + 100 (the port imports, dynamic on the node, maps to it). The range stays out of the dynamic port range of the clients (min_dynamic_port to max_dynamic_port, 20000 to 32000 by default): the injected sidecars listen on a dynamic port in the same network namespace."
   type        = number
   default     = 19000
 
@@ -215,7 +215,7 @@ variable "outbound_service" {
 # ---------------------------------------------------------------------------
 
 variable "exports" {
-  description = "Local services this region exports. name: the name the peers import it by (lower case letters, digits and -); service: the local service; namespace: its namespace, the job's when empty; peers: the regions that may reach it; local_port: the export's local port inside the inbound group, local_port_base + 1 + its index when not given. A port that moves replaces the export's sidecar listener: add exports at the end, and before removing one that is not the last, pin local_port on the ones after it."
+  description = "Local services this region exports. name: the name the peers import it by (lower case letters, digits and -); service: the local service; namespace: its namespace, the job's when empty; peers: the regions that may reach it; local_port: the export's local port inside the inbound group, local_port_base + 1 + its index when not given. A port that moves replaces the export's sidecar listener: add exports at the end, and before removing one that is not the last, pin local_port on the ones after it; an export added after pinned ones may then need a free local_port of its own."
   type = list(object({
     name       = string
     service    = string
@@ -257,7 +257,7 @@ variable "exports" {
 }
 
 variable "imports" {
-  description = "Services of peer regions this region imports. peer: the peer region; service: the name the peer exports it by; local_name: the local service the mesh clients reach it through, <peer>-<service> with the peer in lower case when empty; addresses: the peer's link gateways, host:port each (the peer's link port), the host an IPv4 address or a DNS name with an A record: the links go over IPv4."
+  description = "Services of peer regions this region imports. peer: the peer region; service: the name the peer exports it by; local_name: the local service the mesh clients reach it through (mtls mode app on the outbound group's port imports), <peer>-<service> with the peer in lower case when empty; addresses: the peer's link gateways, host:port each (the peer's link port), the host an IPv4 address or a DNS name with an A record: the links go over IPv4."
   type = list(object({
     peer       = string
     service    = string
@@ -500,7 +500,7 @@ rule "export_local_ports_distinct" {
   condition = length(distinct([
     for i, e in var.exports : e.local_port != null ? e.local_port : var.local_port_base + 1 + i
   ])) == length(var.exports)
-  error_message = "two exports have the same local port (local_port, or local_port_base + 1 + the index of an export without one): pin local_port on the exports after one that was removed."
+  error_message = "two exports have the same local port (local_port, or local_port_base + 1 + the index of an export without one): give the new or moved export a free local_port."
 }
 
 # The local name of an import is a service of this region:
@@ -569,17 +569,13 @@ rule "export_ports" {
   error_message = "at most 89 exports: their local ports are local_port_base + 1 to local_port_base + 89."
 }
 
-rule "import_ports" {
-  condition     = var.local_port_base + 99 + length(var.imports) <= 65535
-  error_message = "the local ports of the imports (local_port_base + 100 + their index) go past 65535: lower local_port_base."
-}
-
 # The injected sidecar of a mesh service listens in the group's network
-# namespace on its dynamic port, mapped to the same number inside (To = -1).
-# A local port in the dynamic port range could be the port of that listener.
+# namespace on its dynamic port, mapped to the same number inside (To = -1),
+# as a dynamic metrics port is. A local port in the dynamic port range could
+# be the port of that listener.
 rule "local_ports_not_dynamic" {
-  condition     = var.local_port_base + 99 + length(var.imports) < 20000 || var.local_port_base > 32000
-  error_message = "the local ports (local_port_base to local_port_base + 99 + the number of imports) overlap 20000-32000, the default dynamic port range of the clients, where the injected sidecars listen in the same network namespace: choose local_port_base below 20000 - 99 - the number of imports, or above 32000."
+  condition     = var.local_port_base + 100 < 20000 || var.local_port_base > 32000
+  error_message = "the local ports (local_port_base to local_port_base + 100) overlap 20000-32000, the default dynamic port range of the clients, where the injected sidecars listen in the same network namespace: choose local_port_base below 19900, or above 32000."
 }
 
 # On another host network than the default one, the scheduler does not
@@ -603,8 +599,8 @@ rule "distinct_hosts_with_static_ports" {
 }
 
 rule "link_port_not_local" {
-  condition     = var.port < var.local_port_base || var.port >= var.local_port_base + 100 + length(var.imports)
-  error_message = "port is one of the local ports (local_port_base to local_port_base + 99 + the number of imports): the link port is published on the node, the local ports never are."
+  condition     = var.port < var.local_port_base || var.port > var.local_port_base + 100
+  error_message = "port is one of the local ports (local_port_base to local_port_base + 100): the link port is published on the node, the local ports never are."
 }
 
 # A static metrics port, as every static port, stays out of the dynamic
@@ -617,8 +613,8 @@ rule "metrics_port_not_dynamic" {
 }
 
 rule "metrics_port_not_local" {
-  condition     = !var.metrics_enabled || var.metrics_port == 0 || var.metrics_port + 1 < var.local_port_base || var.metrics_port >= var.local_port_base + 100 + length(var.imports)
-  error_message = "metrics_port or metrics_port + 1 is one of the local ports (local_port_base to local_port_base + 99 + the number of imports)."
+  condition     = !var.metrics_enabled || var.metrics_port == 0 || var.metrics_port + 1 < var.local_port_base || var.metrics_port > var.local_port_base + 100
+  error_message = "metrics_port or metrics_port + 1 is one of the local ports (local_port_base to local_port_base + 100)."
 }
 
 rule "metrics_port_not_link" {

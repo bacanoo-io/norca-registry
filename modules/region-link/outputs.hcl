@@ -8,7 +8,7 @@ output "export_chains" {
 
 output "import_routes" {
   value       = local.import_routes
-  description = "One route per import: the peer region (lower case), the service it exports, the local service name, its local port, the SNI name (<service>.<this region>.<peer>.link), the peer's link gateway addresses, the link SPIFFE ID of the peer's inbound group it verifies, and the connection attempts of a link (one per address, at most three; three when an address is a DNS name)."
+  description = "One route per import: the peer region (lower case), the service it exports, the local service name, its mTLS name (<local name>.service.<namespace>.<region>.norca, the SNI name its consumers send to the port imports), the link SNI name (<service>.<this region>.<peer>.link), the peer's link gateway addresses, the link SPIFFE ID of the peer's inbound group it verifies, and the connection attempts of a link (one per address, at most three; three when an address is a DNS name)."
 }
 
 output "link_trust_domain" {
@@ -38,7 +38,7 @@ output "outbound_envoy_config" {
 
 output "link_tables" {
   value       = local.link_tables
-  description = "For review and the tests: per direction with links, the LDS (listeners) and CDS (clusters) resources of its link Envoy, as the Variable nomad/jobs/<job_name>/<direction> holds them; @@NORCA_TASK_DIR@@ is the task's directory, which the templates fill in."
+  description = "For review and the tests: per direction with links, the LDS (listeners) and CDS (clusters) resources of its link Envoy, as the Variable nomad/jobs/<job_name>/<direction> holds them; @@NORCA_TASK_DIR@@ and @@NORCA_SECRETS_DIR@@ are the task's directories, which the templates fill in."
 }
 
 output "link_variables" {
@@ -54,4 +54,14 @@ output "envoy_link_cert_secret" {
 output "envoy_link_bundle_secret" {
   value       = local.envoy_link_bundle_secret
   description = "For review and the tests: the SDS file of the link bundle, local/envoy/sds-link-bundle.json: the root of the region link CA, read again when its directory changes."
+}
+
+output "envoy_cert_secret" {
+  value       = local.envoy_cert_secret
+  description = "For review and the tests: the outbound group's SDS file of the workload certificate, local/envoy/sds-cert.json, which the imports listener serves to the mesh clients: the certificate and key of the mtls hook, read again when their directory changes."
+}
+
+output "envoy_bundle_secret" {
+  value       = local.envoy_bundle_secret
+  description = "For review and the tests: the outbound group's SDS file of the region's workload bundle, local/envoy/sds-bundle.json, which the mesh clients' certificates chain to: the bundle of the mtls hook, read again when its directory changes."
 }

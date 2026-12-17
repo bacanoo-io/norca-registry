@@ -299,14 +299,17 @@ test "90 exports are refused" {
   expect_error = "at most 89 exports"
 }
 
-test "import ports past 65535 are refused" {
+test "the highest local port base fits" {
   values = {
     exports         = []
     local_port_base = 65000
-    imports         = [for n in range(437) : { peer = "us", service = "s${n}", addresses = ["192.0.2.10:8443"] }]
+    imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
-  expect_error = "the local ports of the imports (local_port_base + 100 + their index) go past 65535"
+  assert {
+    condition     = resource.job["region-link"].group.outbound.network.port.imports.to == 65100
+    error_message = "the port imports maps to local_port_base + 100"
+  }
 }
 
 test "too little CPU for Envoy is refused" {
@@ -478,8 +481,11 @@ test "the local ports" {
   }
 
   assert {
-    condition     = [for r in output.import_routes : r.port] == [19100, 19101]
-    error_message = "the imports get local_port_base + 100 + their index"
+    condition = (
+      resource.job["region-link"].group.outbound.network.port.imports.to == 19100 &&
+      output.link_tables.outbound.listeners.resources[0].address.socket_address.port_value == 19100
+    )
+    error_message = "every import is on the port imports, local_port_base + 100 in the network namespace"
   }
 }
 
@@ -491,7 +497,7 @@ test "another local port base" {
   }
 
   assert {
-    condition     = output.export_chains[0].upstream_port == 40001 && output.import_routes[0].port == 40100
+    condition     = output.export_chains[0].upstream_port == 40001 && resource.job["region-link"].group.outbound.network.port.imports.to == 40100
     error_message = "the local ports follow local_port_base"
   }
 }
@@ -548,7 +554,7 @@ test "the local ports are below the dynamic port range by default" {
       resource.job["region-link"].group.inbound.service[1].port == "19000" &&
       alltrue([for c in output.export_chains : c.upstream_port >= 19001 && c.upstream_port < 20000]) &&
       resource.job["region-link"].group.outbound.service[0].port == "19090" &&
-      alltrue([for r in output.import_routes : r.port < 20000])
+      resource.job["region-link"].group.outbound.network.port.imports.to == 19100
     )
     error_message = "the local ports start at 19000 and end below 20000"
   }
@@ -560,14 +566,14 @@ test "local ports in the dynamic port range are refused" {
     exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
-  expect_error = "the local ports (local_port_base to local_port_base + 99 + the number of imports) overlap 20000-32000"
+  expect_error = "the local ports (local_port_base to local_port_base + 100) overlap 20000-32000"
 }
 
 test "local ports that reach into the dynamic port range are refused" {
   values = {
     exports         = []
-    local_port_base = 19880
-    imports         = [for n in range(21) : { peer = "us", service = "s${n}", addresses = ["192.0.2.10:8443"] }]
+    local_port_base = 19900
+    imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
   expect_error = "overlap 20000-32000"
@@ -576,13 +582,13 @@ test "local ports that reach into the dynamic port range are refused" {
 test "local ports up to the dynamic port range fit" {
   values = {
     exports         = []
-    local_port_base = 19880
-    imports         = [for n in range(20) : { peer = "us", service = "s${n}", addresses = ["192.0.2.10:8443"] }]
+    local_port_base = 19899
+    imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
   }
 
   assert {
-    condition     = output.import_routes[19].port == 19999
-    error_message = "the last import port is 19999"
+    condition     = resource.job["region-link"].group.outbound.network.port.imports.to == 19999
+    error_message = "the port of the imports listener is 19999"
   }
 }
 
@@ -598,7 +604,7 @@ test "local ports above the dynamic port range fit" {
       resource.job["region-link"].group.inbound.service[1].port == "32001" &&
       output.export_chains[0].upstream_port == 32002 &&
       resource.job["region-link"].group.outbound.service[0].port == "32091" &&
-      output.import_routes[0].port == 32101
+      resource.job["region-link"].group.outbound.network.port.imports.to == 32101
     )
     error_message = "with local_port_base 32001 the local ports are 32001, 32002, 32091 and 32101"
   }
@@ -975,8 +981,8 @@ test "the link table reaches Envoy from the Variable" {
     condition = {
       for t in resource.job["region-link"].group.inbound.task.link.template : t.destination => [t.data, t.change_mode] if can(regex("/xds/", t.destination))
       } == {
-      "local/envoy/xds/cds.json" = ["{{ with nomadVar \"nomad/jobs/region-link/inbound\" }}{{ (index . \"clusters\").Value | replaceAll \"@@NORCA_TASK_DIR@@\" (env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") }}{{ end }}", "noop"]
-      "local/envoy/xds/lds.json" = ["{{ with nomadVar \"nomad/jobs/region-link/inbound\" }}{{ (index . \"listeners\").Value | replaceAll \"@@NORCA_TASK_DIR@@\" (env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") }}{{ end }}", "noop"]
+      "local/envoy/xds/cds.json" = ["{{ with nomadVar \"nomad/jobs/region-link/inbound\" }}{{ (index . \"clusters\").Value | replaceAll \"@@NORCA_SECRETS_DIR@@\" (env \"NORCA_SECRETS_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") | replaceAll \"@@NORCA_TASK_DIR@@\" (env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") }}{{ end }}", "noop"]
+      "local/envoy/xds/lds.json" = ["{{ with nomadVar \"nomad/jobs/region-link/inbound\" }}{{ (index . \"listeners\").Value | replaceAll \"@@NORCA_SECRETS_DIR@@\" (env \"NORCA_SECRETS_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") | replaceAll \"@@NORCA_TASK_DIR@@\" (env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") }}{{ end }}", "noop"]
     }
     error_message = "the LDS and CDS files are the items of the Variable, the task's directory filled in, written without a restart or a signal"
   }
@@ -1081,15 +1087,15 @@ test "the link services get link certificates" {
       ]
       ] == [
       [["region-link", "app", true], ["region-link-in", "sidecar", false]],
-      [["region-link-out", "app", true], ["us-kv", "sidecar", false]],
+      [["region-link-out", "app", true], ["us-kv", "app", false]],
     ]
     error_message = "the app-mode services of the link Envoys, and only they, ask for the link certificate of their group"
   }
 }
 
-# The outbound group: each import is a local sidecar service, whose sidecar
-# hands the mesh clients' streams to the outbound link Envoy on the import's
-# local port; the Envoy carries them over mTLS to the peer's link gateways.
+# The outbound group: each import is a local app-mode service on the port
+# imports, where the outbound link Envoy takes the mesh clients' streams;
+# the Envoy carries them over mTLS to the peer's link gateways.
 
 test "no imports, no outbound group" {
   values = {
@@ -1115,7 +1121,7 @@ test "two imports of one service of one peer are refused" {
   expect_error = "two imports name one service of one peer"
 }
 
-test "no host port for imports" {
+test "no static port for imports" {
   values = {
     exports = []
     imports = [
@@ -1130,26 +1136,19 @@ test "no host port for imports" {
   }
 
   assert {
-    condition     = resource.job["region-link"].group.outbound.network.port == {}
-    error_message = "the outbound group has no port: nothing of it is published on the node"
+    condition     = [for k, p in resource.job["region-link"].group.outbound.network.port : k if p.static != null || p.host_network != null] == []
+    error_message = "the outbound group has no static port and no port on a host network: the mesh clients reach the imports on a dynamic port"
   }
 
   assert {
     condition = {
-      for s in resource.job["region-link"].group.outbound.service : s.name => s.port if s.mtls.mode == "sidecar"
-    } == { for r in output.import_routes : r.local_name => tostring(r.port) }
-    error_message = "the port of each import service is its local port as a number"
-  }
-
-  assert {
-    condition = {
-      for s in resource.job["region-link"].group.outbound.service : s.name => s.port if s.mtls.mode == "sidecar"
-    } == { us-db = "19100", kv-asia = "19101" }
-    error_message = "the imports are on local_port_base + 100 + their index"
+      for s in resource.job["region-link"].group.outbound.service : s.name => s.port if s.name != "region-link-out"
+    } == { us-db = "imports", kv-asia = "imports" }
+    error_message = "the imports are on the port imports"
   }
 }
 
-test "an import is a sidecar service" {
+test "an import is an app-mode service without upstreams" {
   namespace = "links"
 
   values = {
@@ -1165,10 +1164,10 @@ test "an import is a sidecar service" {
       for s in resource.job["region-link"].group.outbound.service : [s.name, s.port, s.provider, s.mtls.mode]
       ] == [
       ["region-link-out", "19090", "nomad", "app"],
-      ["us-db", "19100", "nomad", "sidecar"],
-      ["cache-us", "19101", "nomad", "sidecar"],
+      ["us-db", "imports", "nomad", "app"],
+      ["cache-us", "imports", "nomad", "app"],
     ]
-    error_message = "the app mode service outbound_service on local_port_base + 90, then one sidecar service per import, by its local name"
+    error_message = "the app mode service outbound_service on local_port_base + 90, then one app-mode service per import on the port imports, by its local name"
   }
 
   assert {
@@ -1193,15 +1192,12 @@ test "an import goes to the peer gateway" {
 
   assert {
     condition = [
-      for l in output.link_tables.outbound.listeners.resources : [
-        l.address.socket_address,
-        [for fc in l.filter_chains : [for f in fc.filters : [f.name, f.typed_config.cluster]]],
-      ]
+      for fc in output.link_tables.outbound.listeners.resources[0].filter_chains : [fc.name, fc.filters[1].name, fc.filters[1].typed_config.cluster]
       ] == [
-      [{ address = "127.0.0.1", port_value = 19100 }, [[["envoy.filters.network.tcp_proxy", "import_us_db"]]]],
-      [{ address = "127.0.0.1", port_value = 19101 }, [[["envoy.filters.network.tcp_proxy", "import_ap_kv"]]]],
+      ["us-db", "envoy.filters.network.tcp_proxy", "import_us_db"],
+      ["kv-asia", "envoy.filters.network.tcp_proxy", "import_ap_kv"],
     ]
-    error_message = "one listener per import on 127.0.0.1 and its local port, a TCP proxy to the cluster import_<peer>_<service>"
+    error_message = "one chain per import, a TCP proxy to the cluster import_<peer>_<service>"
   }
 
   assert {
@@ -1411,8 +1407,10 @@ test "the outbound Envoy files are the configuration as JSON" {
       "local/envoy/outbound.json"        = jsonencode(output.outbound_envoy_config)
       "local/envoy/sds-link-cert.json"   = jsonencode(output.envoy_link_cert_secret)
       "local/envoy/sds-link-bundle.json" = jsonencode(output.envoy_link_bundle_secret)
+      "local/envoy/sds-cert.json"        = jsonencode(output.envoy_cert_secret)
+      "local/envoy/sds-bundle.json"      = jsonencode(output.envoy_bundle_secret)
     }
-    error_message = "the task writes the bootstrap and the SDS files of the link certificate and the link bundle from the configuration the tests read"
+    error_message = "the task writes the bootstrap, the SDS files of the link certificate and the link bundle, and those of the workload certificate and bundle, from the configuration the tests read"
   }
 
   assert {
@@ -1430,8 +1428,8 @@ test "the outbound Envoy files are the configuration as JSON" {
     condition = {
       for t in resource.job["region-link"].group.outbound.task.link.template : t.destination => [t.data, t.change_mode] if can(regex("/xds/", t.destination))
       } == {
-      "local/envoy/xds/cds.json" = ["{{ with nomadVar \"nomad/jobs/region-link/outbound\" }}{{ (index . \"clusters\").Value | replaceAll \"@@NORCA_TASK_DIR@@\" (env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") }}{{ end }}", "noop"]
-      "local/envoy/xds/lds.json" = ["{{ with nomadVar \"nomad/jobs/region-link/outbound\" }}{{ (index . \"listeners\").Value | replaceAll \"@@NORCA_TASK_DIR@@\" (env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") }}{{ end }}", "noop"]
+      "local/envoy/xds/cds.json" = ["{{ with nomadVar \"nomad/jobs/region-link/outbound\" }}{{ (index . \"clusters\").Value | replaceAll \"@@NORCA_SECRETS_DIR@@\" (env \"NORCA_SECRETS_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") | replaceAll \"@@NORCA_TASK_DIR@@\" (env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") }}{{ end }}", "noop"]
+      "local/envoy/xds/lds.json" = ["{{ with nomadVar \"nomad/jobs/region-link/outbound\" }}{{ (index . \"listeners\").Value | replaceAll \"@@NORCA_SECRETS_DIR@@\" (env \"NORCA_SECRETS_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") | replaceAll \"@@NORCA_TASK_DIR@@\" (env \"NORCA_TASK_DIR\" | toJSON | trimPrefix \"\\\"\" | trimSuffix \"\\\"\") }}{{ end }}", "noop"]
     }
     error_message = "the outbound task writes its LDS and CDS files from its own Variable"
   }
@@ -1484,9 +1482,11 @@ test "Envoy reads the files where the task writes them" {
   assert {
     condition = (
       length(regexall("@@NORCA_TASK_DIR@@", jsonencode(output.link_tables))) > 0 &&
-      length(regexall(runtime_env("NORCA_TASK_DIR"), jsonencode([resource.variable]))) == 0
+      length(regexall("@@NORCA_SECRETS_DIR@@/mtls/rbac.json", jsonencode(output.link_tables.outbound))) > 0 &&
+      length(regexall(runtime_env("NORCA_TASK_DIR"), jsonencode([resource.variable]))) == 0 &&
+      length(regexall(runtime_env("NORCA_SECRETS_DIR"), jsonencode([resource.variable]))) == 0
     )
-    error_message = "the Variables name the task's directory by the token only: they hold no runtime value"
+    error_message = "the Variables name the task's directories by the tokens only: they hold no runtime value"
   }
 }
 
@@ -1513,7 +1513,7 @@ test "the groups differ only in their data" {
       ]
       ] == [
       ["region-link:inbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/inbound.json", ["local/envoy/inbound.json", "local/envoy/sds-link-cert.json", "local/envoy/sds-link-bundle.json", "local/envoy/xds/cds.json", "local/envoy/xds/lds.json"]],
-      ["region-link:outbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/outbound.json", ["local/envoy/outbound.json", "local/envoy/sds-link-cert.json", "local/envoy/sds-link-bundle.json", "local/envoy/xds/cds.json", "local/envoy/xds/lds.json"]],
+      ["region-link:outbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/outbound.json", ["local/envoy/outbound.json", "local/envoy/sds-link-cert.json", "local/envoy/sds-link-bundle.json", "local/envoy/sds-cert.json", "local/envoy/sds-bundle.json", "local/envoy/xds/cds.json", "local/envoy/xds/lds.json"]],
     ]
     error_message = "the task of each group is of its direction's kind and reads its direction's configuration"
   }
@@ -1550,7 +1550,7 @@ test "a link goes only to a gateway that passes the check" {
 
   assert {
     condition = [
-      for l in output.link_tables.outbound.listeners.resources : l.filter_chains[0].filters[0].typed_config.max_connect_attempts
+      for fc in output.link_tables.outbound.listeners.resources[0].filter_chains : fc.filters[1].typed_config.max_connect_attempts
     ] == [2, 1, 3]
     error_message = "a link tries each gateway of the import once, at most three"
   }
@@ -1571,9 +1571,9 @@ test "an idle link is closed after an hour on both sides" {
 
   assert {
     condition = [
-      for l in output.link_tables.outbound.listeners.resources : l.filter_chains[0].filters[0].typed_config.idle_timeout
+      for fc in output.link_tables.outbound.listeners.resources[0].filter_chains : fc.filters[1].typed_config.idle_timeout
     ] == ["3600s"]
-    error_message = "every import listener of the outbound Envoy closes a link idle for 3600s"
+    error_message = "every import chain of the outbound Envoy closes a link idle for 3600s"
   }
 }
 
@@ -1599,7 +1599,7 @@ test "no metrics by default" {
       output.inbound_envoy_config.static_resources == { listeners = [], clusters = [] } &&
       output.outbound_envoy_config.static_resources == { listeners = [], clusters = [] } &&
       [for l in output.link_tables.inbound.listeners.resources : l.name] == ["link"] &&
-      [for l in output.link_tables.outbound.listeners.resources : l.name] == ["us-db"] &&
+      [for l in output.link_tables.outbound.listeners.resources : l.name] == ["imports"] &&
       [for c in output.link_tables.inbound.clusters.resources : c.name] == ["export_db"] &&
       [for c in output.link_tables.outbound.clusters.resources : c.name] == ["import_us_db"]
     )
@@ -1627,9 +1627,9 @@ test "metrics in both groups" {
   assert {
     condition = (
       keys(resource.job["region-link"].group.inbound.network.port) == ["link", "metrics"] &&
-      keys(resource.job["region-link"].group.outbound.network.port) == ["metrics"]
+      keys(resource.job["region-link"].group.outbound.network.port) == ["imports", "metrics"]
     )
-    error_message = "each group has the port metrics, the inbound group also the link port; the admin interface is not a port of the group"
+    error_message = "each group has the port metrics, the inbound group also the link port, the outbound group also the port imports; the admin interface is not a port of the group"
   }
 
   assert {
@@ -1720,7 +1720,7 @@ test "the metrics listener serves only GET /stats/prometheus" {
       [for l in output.inbound_envoy_config.static_resources.listeners : l.name] == ["norca_metrics"] &&
       [for l in output.outbound_envoy_config.static_resources.listeners : l.name] == ["norca_metrics"] &&
       [for l in output.link_tables.inbound.listeners.resources : l.name] == ["link"] &&
-      [for l in output.link_tables.outbound.listeners.resources : l.name] == ["us-db"]
+      [for l in output.link_tables.outbound.listeners.resources : l.name] == ["imports"]
     )
     error_message = "each Envoy has the listener norca_metrics in its bootstrap, fixed by the settings, and its links in the link table"
   }
@@ -1776,9 +1776,10 @@ test "static metrics ports" {
       resource.job["region-link"].group.inbound.network.port.metrics.to == null &&
       resource.job["region-link"].group.outbound.network.port.metrics.to == null &&
       keys(resource.job["region-link"].group.inbound.network.port) == ["link", "metrics"] &&
-      keys(resource.job["region-link"].group.outbound.network.port) == ["metrics"]
+      keys(resource.job["region-link"].group.outbound.network.port) == ["imports", "metrics"] &&
+      resource.job["region-link"].group.outbound.network.port.imports.static == null
     )
-    error_message = "the inbound metrics listener is on metrics_port, the outbound one on metrics_port + 1; no other port"
+    error_message = "the inbound metrics listener is on metrics_port, the outbound one on metrics_port + 1; no other static port"
   }
 }
 
@@ -1957,7 +1958,7 @@ test "the admin interface follows local_port_base" {
 
   assert {
     condition = !contains(concat(
-      [output.import_routes[0].port],
+      [resource.job["region-link"].group.outbound.network.port.imports.to],
       [for c in output.export_chains : c.upstream_port],
       [for s in resource.job["region-link"].group.inbound.service[1].mtls.upstream : s.local_port],
     ), 12091)
@@ -1996,7 +1997,7 @@ test "an import of IP addresses tries each gateway, at most three" {
 
   assert {
     condition = [
-      for l in output.link_tables.outbound.listeners.resources : l.filter_chains[0].filters[0].typed_config.max_connect_attempts
+      for fc in output.link_tables.outbound.listeners.resources[0].filter_chains : fc.filters[1].typed_config.max_connect_attempts
     ] == [1, 2, 3]
     error_message = "one attempt per gateway address, at most three"
   }
@@ -2014,7 +2015,7 @@ test "an import with a DNS name tries three times" {
 
   assert {
     condition = [
-      for l in output.link_tables.outbound.listeners.resources : l.filter_chains[0].filters[0].typed_config.max_connect_attempts
+      for fc in output.link_tables.outbound.listeners.resources[0].filter_chains : fc.filters[1].typed_config.max_connect_attempts
     ] == [3, 3, 3]
     error_message = "a DNS name may resolve to several gateways: three attempts"
   }
@@ -2123,7 +2124,9 @@ test "a peer region name with an underscore is refused" {
 # The job is the same with one peer of an export and with two: a peer added
 # changes the Variable nomad/jobs/<job>/inbound only. A test sees one
 # render, so both tests check the job against the same length and find no
-# text of the link table in it; the Variables differ.
+# text of the link table in it; the Variables differ. The length literals of
+# these and of the job tests further down were measured on the test render:
+# when the job changes, measure them again.
 
 test "the link table is in the Variable" {
   region = "eu"
@@ -2148,7 +2151,7 @@ test "the link table is in the Variable" {
   }
 
   assert {
-    condition     = strlen(jsonencode(resource.job["region-link"])) == 4394
+    condition     = strlen(jsonencode(resource.job["region-link"])) == 4670
     error_message = "the job has the length of the job with two peers (the test below)"
   }
 
@@ -2173,7 +2176,7 @@ test "a peer added to an export changes only the Variable" {
   }
 
   assert {
-    condition     = strlen(jsonencode(resource.job["region-link"])) == 4394
+    condition     = strlen(jsonencode(resource.job["region-link"])) == 4670
     error_message = "the job has the length of the job with one peer (the test above)"
   }
 
@@ -2296,4 +2299,413 @@ test "the link attribute constraint stays next to placement constraints" {
     ]
     error_message = "the job constrains attr.norca.mtls.link is_set, then the placement constraints"
   }
+}
+
+# 0.2.0, the imports: each import is an app-mode service of the outbound
+# group on its one port imports. The outbound link Envoy takes the mesh
+# clients' mTLS itself, with one filter chain per import chosen by the SNI
+# name the clients' sidecars send, and the intentions of the region come from
+# the client's RBAC file (envoy_rbac). Adding an import adds a service and a
+# chain: no sidecar changes, so the job update is in place.
+
+test "imports are app-mode services" {
+  region    = "eu"
+  namespace = "links"
+
+  values = {
+    exports = []
+    imports = [
+      { peer = "us", service = "db", addresses = ["192.0.2.10:8443"] },
+      { peer = "AP", service = "kv", local_name = "kv-asia", addresses = ["192.0.2.20:8443"] },
+    ]
+  }
+
+  assert {
+    condition = [
+      for s in resource.job["region-link"].group.outbound.service : [s.name, s.port, s.provider, s.mtls.mode, try(s.mtls.envoy_rbac, null) == true, try(s.mtls.link, null) == true]
+      ] == [
+      ["region-link-out", "19090", "nomad", "app", false, true],
+      ["us-db", "imports", "nomad", "app", true, false],
+      ["kv-asia", "imports", "nomad", "app", true, false],
+    ]
+    error_message = "outbound_service holds the link certificate; each import is an app-mode service with envoy_rbac on the port imports, by its local name"
+  }
+
+  assert {
+    condition     = [for s in resource.job["region-link"].group.outbound.service : s.name if try(s.mtls.mode, "") == "sidecar"] == []
+    error_message = "the outbound group has no sidecar-mode service: no Envoy is injected for an import"
+  }
+
+  assert {
+    condition     = [for r in output.import_routes : r.mtls_name] == ["us-db.service.links.eu.norca", "kv-asia.service.links.eu.norca"]
+    error_message = "the mTLS name of an import is the regional name of its local service, the SNI its consumers send"
+  }
+}
+
+test "one published imports port" {
+  values = {
+    exports = []
+    imports = [
+      { peer = "us", service = "db", addresses = ["192.0.2.10:8443"] },
+      { peer = "us", service = "kv", addresses = ["192.0.2.10:8443"] },
+    ]
+  }
+
+  assert {
+    condition = resource.job["region-link"].group.outbound.network.port == {
+      imports = { static = null, to = 19100, host_network = null }
+    }
+    error_message = "the outbound group has one port, imports: dynamic on the node, local_port_base + 100 in the group's network namespace"
+  }
+
+  assert {
+    condition     = [for s in resource.job["region-link"].group.outbound.service : s.port if s.name != "region-link-out"] == ["imports", "imports"]
+    error_message = "every import is a service on the port imports: no port per import"
+  }
+
+  assert {
+    condition = [
+      for l in output.link_tables.outbound.listeners.resources : [l.name, l.address.socket_address]
+    ] == [["imports", { address = "0.0.0.0", port_value = 19100 }]]
+    error_message = "the outbound link Envoy has one listener, on the port imports maps to"
+  }
+}
+
+# A test sees one render: the job with one import and the job with a second
+# import are compared by their length (re-measure it when the job changes),
+# and the sidecar-mode services are the same in both.
+test "one import, the job" {
+  region = "eu"
+
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition     = strlen(jsonencode(resource.job["region-link"])) == 10278
+    error_message = "the job with one import has this length (the test below adds an import)"
+  }
+
+  assert {
+    condition = flatten([
+      for g in values(resource.job["region-link"].group) : [for s in g.service : [s.name, jsonencode(s.mtls)] if try(s.mtls.mode, "") == "sidecar"]
+      ]) == [
+      "region-link-in", jsonencode(resource.job["region-link"].group.inbound.service[1].mtls),
+    ]
+    error_message = "the only sidecar-mode service is the inbound mesh service"
+  }
+
+  assert {
+    condition     = strlen(jsonencode(resource.job["region-link"].group.inbound.service[1].mtls)) == 137
+    error_message = "the sidecar's mtls block has this length (the test below adds an import)"
+  }
+}
+
+test "adding an import is not a sidecar change" {
+  region = "eu"
+
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports = [
+      { peer = "us", service = "db", addresses = ["192.0.2.10:8443"] },
+      { peer = "us", service = "kv", addresses = ["192.0.2.10:8443"] },
+    ]
+  }
+
+  assert {
+    condition = (
+      strlen(jsonencode(resource.job["region-link"])) ==
+      10278 + 1 + strlen(jsonencode(resource.job["region-link"].group.outbound.service[2]))
+    )
+    error_message = "the job is the job with one import (the test above) and one more service"
+  }
+
+  assert {
+    condition = (
+      resource.job["region-link"].group.outbound.service[2].name == "us-kv" &&
+      resource.job["region-link"].group.outbound.service[2].mtls.mode == "app"
+    )
+    error_message = "the added service is the import's, in app mode"
+  }
+
+  assert {
+    condition = (
+      [for g in values(resource.job["region-link"].group) : [for s in g.service : s.name if try(s.mtls.mode, "") == "sidecar"]] == [["region-link-in"], []] &&
+      strlen(jsonencode(resource.job["region-link"].group.inbound.service[1].mtls)) == 137
+    )
+    error_message = "the sidecar-mode services are those of the job with one import, unchanged"
+  }
+}
+
+test "one chain per import" {
+  region = "eu"
+
+  values = {
+    exports = []
+    imports = [
+      { peer = "us", service = "db", addresses = ["192.0.2.10:8443", "192.0.2.11:8443"] },
+      { peer = "ap", service = "kv", local_name = "kv-asia", addresses = ["gw.ap.example:8443"] },
+    ]
+  }
+
+  assert {
+    condition = [
+      for fc in output.link_tables.outbound.listeners.resources[0].filter_chains : [fc.name, fc.filter_chain_match]
+      ] == [
+      ["us-db", { server_names = ["us-db.service.default.eu.norca"] }],
+      ["kv-asia", { server_names = ["kv-asia.service.default.eu.norca"] }],
+    ]
+    error_message = "one chain per import, chosen by the mTLS name of its local service"
+  }
+
+  assert {
+    condition = alltrue([
+      for fc in output.link_tables.outbound.listeners.resources[0].filter_chains : fc.filters[0] == {
+        name = "norca-intentions"
+        config_discovery = {
+          config_source = {
+            path_config_source = {
+              path              = "@@NORCA_SECRETS_DIR@@/mtls/rbac.json"
+              watched_directory = { path = "@@NORCA_SECRETS_DIR@@/mtls" }
+            }
+          }
+          type_urls = ["type.googleapis.com/envoy.extensions.filters.network.rbac.v3.RBAC"]
+        }
+      }
+    ])
+    error_message = "the first filter of each chain is the RBAC filter of the intentions, from the client's file rbac.json"
+  }
+
+  assert {
+    condition = [
+      for fc in output.link_tables.outbound.listeners.resources[0].filter_chains : [
+        length(fc.filters), fc.filters[1].name, fc.filters[1].typed_config.cluster, fc.filters[1].typed_config.stat_prefix,
+      ]
+      ] == [
+      [2, "envoy.filters.network.tcp_proxy", "import_us_db", "import_us_db"],
+      [2, "envoy.filters.network.tcp_proxy", "import_ap_kv", "import_ap_kv"],
+    ]
+    error_message = "then a TCP proxy to the import's cluster"
+  }
+
+  assert {
+    condition = alltrue([
+      for fc in output.link_tables.outbound.listeners.resources[0].filter_chains : fc.transport_socket == {
+        name = "envoy.transport_sockets.tls"
+        typed_config = {
+          "@type"                    = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext"
+          require_client_certificate = true
+          common_tls_context = {
+            tls_certificate_sds_secret_configs = [{
+              name       = "workload"
+              sds_config = { path_config_source = { path = "@@NORCA_TASK_DIR@@/envoy/sds-cert.json" }, resource_api_version = "V3" }
+            }]
+            validation_context_sds_secret_config = {
+              name       = "workload-bundle"
+              sds_config = { path_config_source = { path = "@@NORCA_TASK_DIR@@/envoy/sds-bundle.json" }, resource_api_version = "V3" }
+            }
+          }
+        }
+      }
+    ])
+    error_message = "each chain serves the workload certificate and requires a client certificate of the region's workload CA"
+  }
+
+  assert {
+    condition = (
+      output.envoy_cert_secret.resources == [{
+        "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
+        name    = "workload"
+        tls_certificate = {
+          certificate_chain = { filename = "${runtime_env("NORCA_SECRETS_DIR")}/mtls/cert.pem" }
+          private_key       = { filename = "${runtime_env("NORCA_SECRETS_DIR")}/mtls/key.pem" }
+          watched_directory = { path = "${runtime_env("NORCA_SECRETS_DIR")}/mtls" }
+        }
+      }] &&
+      output.envoy_bundle_secret.resources == [{
+        "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
+        name    = "workload-bundle"
+        validation_context = {
+          trusted_ca        = { filename = "${runtime_env("NORCA_SECRETS_DIR")}/mtls/bundle.pem" }
+          watched_directory = { path = "${runtime_env("NORCA_SECRETS_DIR")}/mtls" }
+        }
+      }]
+    )
+    error_message = "the workload certificate, its key and the region's bundle are the files of the mtls hook, read again when their directory changes"
+  }
+
+  assert {
+    condition = {
+      for t in resource.job["region-link"].group.outbound.task.link.template : t.destination => t.data if can(regex("sds-(cert|bundle)", t.destination))
+      } == {
+      "local/envoy/sds-cert.json"   = jsonencode(output.envoy_cert_secret)
+      "local/envoy/sds-bundle.json" = jsonencode(output.envoy_bundle_secret)
+    }
+    error_message = "the outbound task writes the SDS files of the workload certificate and bundle"
+  }
+
+  assert {
+    condition = (
+      keys(output.link_tables.outbound.listeners.resources[0]) == ["@type", "address", "filter_chains", "listener_filters", "name"] &&
+      output.link_tables.outbound.listeners.resources[0].listener_filters == [{
+        name         = "envoy.filters.listener.tls_inspector"
+        typed_config = { "@type" = "type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector" }
+      }]
+    )
+    error_message = "the imports listener has its name, address and TLS inspector, then the chains: nothing at the listener level depends on the imports"
+  }
+}
+
+test "peer clusters use the link certificate" {
+  region = "eu"
+
+  values = {
+    exports = []
+    peers   = { us = { inbound_group = "gw" } }
+    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition = output.link_tables.outbound.clusters.resources[0].transport_socket.typed_config == {
+      "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext"
+      sni     = "db.eu.us.link"
+      common_tls_context = {
+        tls_certificate_sds_secret_configs = [{
+          name       = "link"
+          sds_config = { path_config_source = { path = "@@NORCA_TASK_DIR@@/envoy/sds-link-cert.json" }, resource_api_version = "V3" }
+        }]
+        combined_validation_context = {
+          default_validation_context = {
+            match_typed_subject_alt_names = [{ san_type = "URI", matcher = { exact = "spiffe://us.link/ns/default/job/region-link/group/gw" } }]
+          }
+          validation_context_sds_secret_config = {
+            name       = "link-bundle"
+            sds_config = { path_config_source = { path = "@@NORCA_TASK_DIR@@/envoy/sds-link-bundle.json" }, resource_api_version = "V3" }
+          }
+        }
+      }
+    }
+    error_message = "an import's cluster presents the link certificate with the export's SNI name and admits only the peer's inbound link SPIFFE ID, under the link bundle"
+  }
+}
+
+# The job is the same with other gateway addresses of an import and with a
+# peers override: both change the Variable nomad/jobs/<job>/outbound only.
+# A test sees one render, so the three tests check the job against the same
+# length (re-measure it when the job changes) and find no address, SNI name
+# or SPIFFE ID in it.
+
+test "an import's addresses are in the Variable only" {
+  region = "eu"
+
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition     = strlen(jsonencode(resource.job["region-link"])) == 10278
+    error_message = "the job has the length of the jobs of the two tests below"
+  }
+
+  assert {
+    condition     = length(regexall("spiffe://|192\\.0\\.2\\.|db\\.eu\\.us\\.link|db\\.us\\.eu\\.link", jsonencode(resource.job["region-link"]))) == 0
+    error_message = "the job holds no gateway address, link SNI name or SPIFFE ID"
+  }
+}
+
+test "other addresses of an import change only the Variable" {
+  region = "eu"
+
+  values = {
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports = [{ peer = "us", service = "db", addresses = ["gw-1.us.example.net:9443", "198.51.100.17:8443"] }]
+  }
+
+  assert {
+    condition = [
+      for e in jsondecode(resource.variable["links"]["outbound"].items.clusters).resources[0].load_assignment.endpoints[0].lb_endpoints : e.endpoint.address.socket_address
+    ] == [{ address = "gw-1.us.example.net", port_value = 9443 }, { address = "198.51.100.17", port_value = 8443 }]
+    error_message = "the Variable holds the new addresses"
+  }
+
+  assert {
+    condition     = strlen(jsonencode(resource.job["region-link"])) == 10278
+    error_message = "the job has the length of the job with the other addresses (the test above)"
+  }
+
+  assert {
+    condition     = length(regexall("spiffe://|gw-1|198\\.51\\.100\\.|db\\.eu\\.us\\.link", jsonencode(resource.job["region-link"]))) == 0
+    error_message = "the job holds no gateway address, link SNI name or SPIFFE ID"
+  }
+}
+
+test "a peers override changes only the Variable" {
+  region = "eu"
+
+  values = {
+    peers   = { us = { namespace = "links", job = "rl", inbound_group = "gw", outbound_group = "client" } }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition = (
+      length(regexall("spiffe://us.link/ns/links/job/rl/group/gw", resource.variable["links"]["outbound"].items.clusters)) == 1 &&
+      length(regexall("spiffe://us.link/ns/links/job/rl/group/client", resource.variable["links"]["inbound"].items.listeners)) == 1
+    )
+    error_message = "the Variables hold the peer's overridden identities"
+  }
+
+  assert {
+    condition     = strlen(jsonencode(resource.job["region-link"])) == 10278
+    error_message = "the job has the length of the job without the override (the tests above)"
+  }
+
+  assert {
+    condition     = length(regexall("spiffe://|links/job|group/gw", jsonencode(resource.job["region-link"]))) == 0
+    error_message = "the job holds no SPIFFE ID of a peer"
+  }
+}
+
+test "20 imports fit" {
+  region = "eu-west"
+
+  values = {
+    exports = []
+    imports = [
+      for n in range(20) : { peer = "us-east", service = "service-${n}", addresses = ["gw1.us-east.example.net:8443", "gw2.us-east.example.net:8443"] }
+    ]
+  }
+
+  assert {
+    condition     = length(output.link_tables.outbound.listeners.resources[0].filter_chains) == 20
+    error_message = "20 imports fit in the Variable"
+  }
+}
+
+test "25 imports are past 64 KiB" {
+  region = "eu-west"
+
+  values = {
+    exports = []
+    imports = [
+      for n in range(25) : { peer = "us-east", service = "service-${n}", addresses = ["gw1.us-east.example.net:8443", "gw2.us-east.example.net:8443"] }
+    ]
+  }
+
+  expect_error = "about 50 export x peer chains, or 20 imports, fit in one release"
+}
+
+test "a moved export without a free port is refused with a way out" {
+  values = {
+    exports = [
+      { name = "a", service = "sa", peers = ["us"] },
+      { name = "c", service = "sc", peers = ["us"], local_port = 19003 },
+      { name = "d", service = "sd", peers = ["us"] },
+    ]
+  }
+
+  expect_error = "give the new or moved export a free local_port"
 }

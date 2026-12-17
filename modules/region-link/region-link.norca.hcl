@@ -45,11 +45,13 @@ job "region-link" {
   # intentions of this region (service_name -> the exported service) decide
   # what the link reaches.
   #
-  # outbound, the imports: each is a local service whose sidecar takes the
-  # mesh clients' streams (their upstream names the service) and hands them
-  # to the link Envoy on the import's local port; the Envoy carries them
-  # over mTLS to the peer's link gateways. The intentions of this region (a
-  # client -> the import's local name) decide who reaches an import.
+  # outbound, the imports: each is a local service in mode app on the port
+  # imports, where the link Envoy takes the mesh clients' streams (their
+  # sidecars' upstream names the service) with mesh mTLS and carries them
+  # over the link certificate to the peer's link gateways. The intentions of
+  # this region (a client -> the import's local name) decide who reaches an
+  # import: the client writes them as the RBAC file the Envoy loads
+  # (envoy_rbac).
   dynamic "group" {
     for_each = local.groups
     labels   = [group.key]
@@ -94,6 +96,8 @@ job "region-link" {
             # The link certificate of the group, for the services that face
             # the peers; null leaves the attribute out of the others.
             link = service.value.link ? true : null
+            # The intentions as the client's RBAC file, for the imports.
+            envoy_rbac = service.value.rbac ? true : null
 
             dynamic "upstream" {
               for_each = service.value.upstreams

@@ -9,6 +9,7 @@ envoy_binary    = "/usr/local/bin/envoy"
 envoy_log_level = "warning"
 envoy_resources = { cpu = 300, memory = 192 }
 
+# exports has no default: [] for a region that only imports.
 exports = []
 
 imports = [
