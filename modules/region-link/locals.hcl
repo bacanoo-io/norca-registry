@@ -69,6 +69,125 @@ locals {
   import_port = { for r in local.import_routes : r.local_name => r.port }
 }
 
+# The link Envoy tasks: driver, image, arguments and the files their
+# templates write.
+locals {
+  container = contains(["docker", "podman"], var.envoy_driver)
+
+  # Norca does not ship Envoy: the image of the node meta when the values
+  # name none, as the injected sidecars use it.
+  envoy_image = var.envoy_image != "" ? var.envoy_image : runtime("meta.norca.mtls.envoy_image")
+  envoy_level = var.envoy_log_level != "" ? var.envoy_log_level : runtime("meta.norca.mtls.envoy_log_level")
+
+  # The paths as the task sees them. The certificate, its key and the own
+  # bundle are the files of the mtls hook in the secrets directory: the
+  # template names them through NORCA_SECRETS_DIR, because in a template
+  # NORCA_MTLS_CERT_FILE and NORCA_MTLS_KEY_FILE name the files on the
+  # client, which a task in a container or a chroot does not see.
+  task_dir  = runtime_env("NORCA_TASK_DIR")
+  mtls_dir  = "${runtime_env("NORCA_SECRETS_DIR")}/mtls"
+  envoy_dir = "${local.task_dir}/envoy"
+
+  # The peers whose CA bundles the inbound group trusts: those that an
+  # export names.
+  inbound_peers = distinct(flatten([for e in var.exports : e.peers]))
+
+  # The workload certificate as an SDS secret in a file. Envoy reads the
+  # certificate and the key again when a file is moved into their directory,
+  # as the mtls hook writes them: a renewal reaches the listeners without a
+  # restart and without dropping a link.
+  envoy_sds_cert = {
+    resources = [{
+      "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
+      name    = "workload"
+      tls_certificate = {
+        certificate_chain = { filename = "${local.mtls_dir}/cert.pem" }
+        private_key       = { filename = "${local.mtls_dir}/key.pem" }
+        watched_directory = { path = local.mtls_dir }
+      }
+    }]
+  }
+
+  envoy_cert_sds = [{
+    name = "workload"
+    sds_config = {
+      path_config_source   = { path = "${local.envoy_dir}/sds-cert.json" }
+      resource_api_version = "V3"
+    }
+  }]
+
+  # The inbound link Envoy: one listener on the link port, one filter chain
+  # per export and peer, chosen by the SNI name. A chain requires a client
+  # certificate that chains to its peer's CA bundle and carries the SPIFFE ID
+  # of the peer's outbound group, and forwards to the local port of the
+  # export, where the sidecar of the inbound mesh service takes the stream
+  # into the mesh. A name with no chain is closed: there is no default chain.
+  envoy_inbound = {
+    # SDS from a file needs the node's id and cluster, as the sidecars set
+    # them: the allocation and task, the service.
+    node = {
+      id      = "${runtime_env("NORCA_ALLOC_ID")}-${runtime_env("NORCA_TASK_NAME")}"
+      cluster = var.service_name
+    }
+    static_resources = {
+      listeners = [{
+        name    = "link"
+        address = { socket_address = { address = "0.0.0.0", port_value = var.port } }
+        listener_filters = [{
+          name         = "envoy.filters.listener.tls_inspector"
+          typed_config = { "@type" = "type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector" }
+        }]
+        filter_chains = [
+          for c in local.export_chains : {
+            name               = "${c.export}.${c.peer}"
+            filter_chain_match = { server_names = [c.sni] }
+            transport_socket = {
+              name = "envoy.transport_sockets.tls"
+              typed_config = {
+                "@type"                    = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext"
+                require_client_certificate = true
+                common_tls_context = {
+                  tls_certificate_sds_secret_configs = local.envoy_cert_sds
+                  validation_context = {
+                    trusted_ca = { filename = "${local.task_dir}/peers/${c.peer}.pem" }
+                    match_typed_subject_alt_names = [{
+                      san_type = "URI"
+                      matcher  = { exact = local.peer_spiffe_outbound[c.peer] }
+                    }]
+                  }
+                }
+              }
+            }
+            filters = [{
+              name = "envoy.filters.network.tcp_proxy"
+              typed_config = {
+                "@type"     = "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy"
+                stat_prefix = "export_${c.export}_${c.peer}"
+                cluster     = "export_${c.export}"
+              }
+            }]
+          }
+        ]
+      }]
+      clusters = [
+        for e in var.exports : {
+          name            = "export_${e.name}"
+          type            = "STATIC"
+          connect_timeout = "5s"
+          load_assignment = {
+            cluster_name = "export_${e.name}"
+            endpoints = [{
+              lb_endpoints = [{
+                endpoint = { address = { socket_address = { address = "127.0.0.1", port_value = local.export_upstream_port[e.name] } } }
+              }]
+            }]
+          }
+        }
+      ]
+    }
+  }
+}
+
 # The own region is a part of every SNI name, as a peer region's key is: at
 # most 63 characters, so that an SNI name stays under 255 bytes, and not
 # dots only.

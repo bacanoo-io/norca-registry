@@ -13,5 +13,5 @@ token or secret is shared between the regions. One release per region.
 
 Needs Norca 0.3.0 or later.
 
-This module is being written: the variables and the link table are in
-place, the job comes next.
+This module is being written: the variables, the link table and the
+inbound group (the exports) are in place, the outbound group comes next.

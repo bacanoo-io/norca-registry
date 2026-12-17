@@ -6,7 +6,7 @@
 # ---------------------------------------------------------------------------
 
 variable "job_name" {
-  description = "Name of the job. The peers name it in their values (peers.<region>.job): the SPIFFE IDs of the two groups carry it."
+  description = "Name of the job, which runs in the namespace of the release. The peers name both in their values (peers.<region>.job and .namespace): the SPIFFE IDs of the two groups carry them."
   type        = string
   default     = "region-link"
 
@@ -17,21 +17,6 @@ variable "job_name" {
 
   validation {
     pattern = "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,52}$"
-  }
-}
-
-variable "namespace" {
-  description = "Namespace of the job. The peers name it in their values (peers.<region>.namespace): the SPIFFE IDs of the two groups carry it."
-  type        = string
-  default     = "default"
-
-  ui {
-    tab   = "general"
-    group = "Job"
-  }
-
-  validation {
-    pattern = "^[a-zA-Z0-9-]{1,128}$"
   }
 }
 
@@ -164,9 +149,9 @@ variable "host_network" {
 }
 
 variable "local_port_base" {
-  description = "First of the local ports inside the groups' network namespaces, never published on the node: the inbound mesh service on local_port_base, the exports on local_port_base + 1 + their index, the outbound app service on local_port_base + 90, the imports on local_port_base + 100 + their index."
+  description = "First of the local ports inside the groups' network namespaces, never published on the node: the inbound mesh service on local_port_base, the exports on local_port_base + 1 + their index, the outbound app service on local_port_base + 90, the imports on local_port_base + 100 + their index. The range stays out of the dynamic port range of the clients (min_dynamic_port to max_dynamic_port, 20000 to 32000 by default): the injected sidecars listen on a dynamic port in the same network namespace."
   type        = number
-  default     = 21000
+  default     = 19000
 
   ui {
     tab   = "general"
@@ -514,6 +499,14 @@ rule "export_ports" {
 rule "import_ports" {
   condition     = var.local_port_base + 99 + length(var.imports) <= 65535
   error_message = "the local ports of the imports (local_port_base + 100 + their index) go past 65535: lower local_port_base."
+}
+
+# The injected sidecar of a mesh service listens in the group's network
+# namespace on its dynamic port, mapped to the same number inside (To = -1).
+# A local port in the dynamic port range could be the port of that listener.
+rule "local_ports_not_dynamic" {
+  condition     = var.local_port_base + 99 + length(var.imports) < 20000 || var.local_port_base > 32000
+  error_message = "the local ports (local_port_base to local_port_base + 99 + the number of imports) overlap 20000-32000, the default dynamic port range of the clients, where the injected sidecars listen in the same network namespace: choose local_port_base below 20000 - 99 - the number of imports, or above 32000."
 }
 
 rule "link_port_not_local" {
