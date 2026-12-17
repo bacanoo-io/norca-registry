@@ -1,4 +1,4 @@
 {
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/norca-provider\"},\"image\":{\"docker-manifest-digest\":\"sha256:72934ce961f91ecaa76545d0818f77f619f6182197c7efaffe652718e0cd1c71\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"norca-provider\",\"rigger.version\":\"0.5.1\"}}",
-  "signature": "MEQCIF6bQ363wTHkDlFprHK4VV6CMN4IbTzwlV7+oabenw+UAiBqIGp3q7GUi+qrv+Q02Z7LiHz+jESrjnWrnukdkAmHVA=="
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/norca-provider\"},\"image\":{\"docker-manifest-digest\":\"sha256:354a91e0983202e5f5b1805d50134b63d72f71de2658cf8e2ae674047558ff40\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"norca-provider\",\"rigger.version\":\"0.5.2\"}}",
+  "signature": "MEUCIF8NvDKweii55SKOqiQAx1ECgH+vjVekuEa3MBLSmjZCAiEAwiLr6xPOSytV7fQBj+UKNDWbSkQOHMdBCvK9tfpJE2E="
 }
