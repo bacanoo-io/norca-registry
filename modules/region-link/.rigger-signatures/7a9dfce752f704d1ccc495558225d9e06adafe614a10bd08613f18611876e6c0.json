@@ -1,0 +1,4 @@
+{
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/region-link\"},\"image\":{\"docker-manifest-digest\":\"sha256:68cc06c7109b0809c0a67c73e9dafdd2ecc90f513536264c5d8795a37bc961dc\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"region-link\",\"rigger.version\":\"0.1.0\"}}",
+  "signature": "MEUCIQDcQ4m30NiN8yeEUMrnd4IKgIINoK8eD9QrDz1v5HnMIgIgSTlSVSttJTBUah7tTJB/A+rI7W4yXd215xSG3p6rXWs="
+}
