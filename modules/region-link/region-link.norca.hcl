@@ -22,26 +22,39 @@ job "region-link" {
     }
   }
 
-  # The exports: the link Envoy accepts the peers' links on the link port
-  # and hands each stream to the sidecar of the inbound mesh service, whose
-  # upstreams are the exported local services. The intentions of this region
-  # (service_name -> the exported service) decide what the link reaches.
+  # Two groups, one per direction, written from local.groups: a group exists
+  # only with links in it.
+  #
+  # inbound, the exports: the link Envoy accepts the peers' links on the
+  # link port and hands each stream to the sidecar of the inbound mesh
+  # service, whose upstreams are the exported local services. The
+  # intentions of this region (service_name -> the exported service) decide
+  # what the link reaches.
+  #
+  # outbound, the imports: each is a local service whose sidecar takes the
+  # mesh clients' streams (their upstream names the service) and hands them
+  # to the link Envoy on the import's local port; the Envoy carries them
+  # over mTLS to the peer's link gateways. The intentions of this region (a
+  # client -> the import's local name) decide who reaches an import.
   dynamic "group" {
-    for_each = length(var.exports) > 0 ? ["inbound"] : []
-    labels   = [group.value]
+    for_each = local.groups
+    labels   = [group.key]
 
     content {
-      count = var.inbound_count
+      count = group.value.count
 
-      # The link port is the only port on the node. The local ports of the
-      # exports are listeners of the sidecar inside the network namespace.
       network {
         mode = "bridge"
 
-        port "link" {
-          static       = var.port
-          to           = var.port
-          host_network = var.host_network == "" ? null : var.host_network
+        dynamic "port" {
+          for_each = group.value.ports
+          labels   = [port.key]
+
+          content {
+            static       = port.value.static
+            to           = port.value.to
+            host_network = port.value.host_network
+          }
         }
       }
 
@@ -54,161 +67,54 @@ job "region-link" {
         }
       }
 
-      # The link listener: its workload certificate (mode app) is the one
-      # the peers verify, and its name is the source of this region's
-      # intentions to the exported services.
-      service {
-        name     = var.service_name
-        port     = "link"
-        provider = "nomad"
+      dynamic "service" {
+        for_each = group.value.services
 
-        mtls {
-          mode = "app"
-        }
-      }
+        content {
+          name     = service.value.name
+          port     = service.value.port
+          provider = "nomad"
 
-      # The way into the mesh: Norca injects the sidecar, which listens on
-      # the local port of each export and calls the service with mesh mTLS.
-      # Nothing listens on the service's own port; it registers on the port
-      # of its sidecar.
-      service {
-        name     = var.inbound_mesh_service
-        port     = tostring(local.inbound_mesh_port)
-        provider = "nomad"
+          mtls {
+            mode = service.value.mtls
 
-        mtls {
-          mode = "sidecar"
+            dynamic "upstream" {
+              for_each = service.value.upstreams
+              labels   = [upstream.value.label]
 
-          dynamic "upstream" {
-            for_each = var.exports
-            labels   = ["export-${upstream.value.name}"]
-
-            content {
-              service    = upstream.value.service
-              namespace  = upstream.value.namespace != "" ? upstream.value.namespace : rigger.namespace
-              local_port = local.export_upstream_port[upstream.value.name]
+              content {
+                service    = upstream.value.service
+                namespace  = upstream.value.namespace
+                local_port = upstream.value.local_port
+              }
             }
           }
         }
       }
 
-      task "link" {
-        kind   = "region-link:inbound"
-        driver = var.envoy_driver
-
-        config {
-          image   = local.container ? local.envoy_image : null
-          command = local.container ? null : var.envoy_binary
-          args    = ["-c", "${local.envoy_dir}/inbound.json", "-l", local.envoy_level, "--disable-hot-restart"]
-        }
-
-        # Only Norca clients write the mTLS files the task reads.
-        constraint {
-          attribute = runtime("attr.norca.version")
-          operator  = "is_set"
-        }
-
-        shutdown_delay = "5s"
-
-        logs {
-          max_files     = 2
-          max_file_size = 2
-        }
-
-        resources {
-          cpu    = var.envoy_resources.cpu
-          memory = var.envoy_resources.memory
-        }
-
-        template {
-          destination = "local/envoy/inbound.json"
-          data        = jsonencode(local.envoy_inbound)
-        }
-
-        template {
-          destination = "local/envoy/sds-cert.json"
-          data        = jsonencode(local.envoy_sds_cert)
-        }
-
-        # The CA bundle of each peer an export names, public, as the values
-        # give it.
-        dynamic "template" {
-          for_each = local.inbound_peers
-
-          content {
-            destination = local.peer_ca_file[template.value]
-            data        = var.peers[template.value].ca_bundle
-          }
-        }
-      }
-    }
-  }
-
-  # The imports: each is a local service whose sidecar takes the mesh
-  # clients' streams (their upstream names the service) and hands them to
-  # the link Envoy on the import's local port; the Envoy carries them over
-  # mTLS to the peer's link gateways. The intentions of this region
-  # (a client -> the import's local name) decide who reaches an import.
-  dynamic "group" {
-    for_each = length(var.imports) > 0 ? ["outbound"] : []
-    labels   = [group.value]
-
-    content {
-      count = var.outbound_count
-
-      # No port on the node: the local ports of the imports are listeners of
-      # the link Envoy inside the network namespace, reached only through
-      # the sidecars of the import services.
-      network {
-        mode = "bridge"
-      }
-
-      dynamic "constraint" {
-        for_each = var.distinct_hosts ? [1] : []
-
-        content {
-          operator = "distinct_hosts"
-          value    = "true"
-        }
-      }
-
-      # The client certificate of the links (mode app): the peers admit the
-      # SPIFFE ID of this group. Nothing listens on its port, which is not
-      # published either; the service is there for the identity.
-      service {
-        name     = var.outbound_service
-        port     = tostring(local.outbound_app_port)
-        provider = "nomad"
-
-        mtls {
-          mode = "app"
-        }
-      }
-
-      # One service per import: Norca injects its sidecar, which accepts the
-      # mesh clients with mesh mTLS and forwards to the import's local port.
+      # With metrics_enabled: the metrics listener of the link Envoy, which
+      # the collector of the node finds by the tag.
       dynamic "service" {
-        for_each = local.import_routes
+        for_each = var.metrics_enabled ? [group.value.metrics_service] : []
 
         content {
-          name     = service.value.local_name
-          port     = tostring(service.value.port)
+          name     = service.value
+          port     = "metrics"
           provider = "nomad"
-
-          mtls {
-            mode = "sidecar"
-          }
+          tags     = ["metrics"]
         }
       }
 
+      # The link Envoy of the direction, with its configuration in
+      # local/envoy/<direction>.json.
       task "link" {
-        kind   = "region-link:outbound"
+        kind   = "region-link:${group.key}"
         driver = var.envoy_driver
 
         config {
           image   = local.container ? local.envoy_image : null
           command = local.container ? null : var.envoy_binary
-          args    = ["-c", "${local.envoy_dir}/outbound.json", "-l", local.envoy_level, "--disable-hot-restart"]
+          args    = ["-c", "${local.envoy_dir}/${group.key}.json", "-l", local.envoy_level, "--disable-hot-restart"]
         }
 
         # Only Norca clients write the mTLS files the task reads.
@@ -230,8 +136,8 @@ job "region-link" {
         }
 
         template {
-          destination = "local/envoy/outbound.json"
-          data        = jsonencode(local.envoy_outbound)
+          destination = "local/envoy/${group.key}.json"
+          data        = jsonencode(group.value.envoy)
         }
 
         template {
@@ -239,9 +145,10 @@ job "region-link" {
           data        = jsonencode(local.envoy_sds_cert)
         }
 
-        # The CA bundle of each peer an import names.
+        # The CA bundle of each peer the direction links with, public, as
+        # the values give it.
         dynamic "template" {
-          for_each = local.outbound_peers
+          for_each = group.value.peers
 
           content {
             destination = local.peer_ca_file[template.value]

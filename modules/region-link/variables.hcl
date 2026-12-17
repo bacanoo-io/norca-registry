@@ -403,7 +403,7 @@ variable "envoy_resources" {
 }
 
 variable "metrics_enabled" {
-  description = "Expose the Prometheus statistics of the link Envoys (/stats/prometheus only), registered as <service_name>-metrics services."
+  description = "Expose the Prometheus statistics of the link Envoys: GET /stats/prometheus only, on the port metrics of each group, registered with the tag metrics as the service <service_name>-metrics (inbound group) and <outbound_service>-metrics (outbound group). The admin interface of each Envoy listens on 127.0.0.1 only."
   type        = bool
   default     = false
 
@@ -414,7 +414,7 @@ variable "metrics_enabled" {
 }
 
 variable "metrics_port" {
-  description = "Port of the metrics listener on the node; 0 (default) picks a dynamic port, which the collector finds through the catalog."
+  description = "Static port of the metrics listeners on the default network of the node: the inbound group's on metrics_port, the outbound group's on metrics_port + 1, outside the local ports and the clients' dynamic port range (20000 to 32000 by default). 0 (default): dynamic ports, which the collector finds through the catalog."
   type        = number
   default     = 0
 
@@ -425,7 +425,7 @@ variable "metrics_port" {
 
   validation {
     min     = 0
-    max     = 65535
+    max     = 65534
     integer = true
   }
 }
@@ -495,15 +495,31 @@ rule "import_local_names_are_services" {
   error_message = "the local_name of an import (<peer>-<service> when empty) is not a service name: letters, digits and -, at most 63 characters. Give local_name for a peer whose name has . or _."
 }
 
+# The services of the module, the metrics services with metrics_enabled,
+# and the imports' local names are all different services.
 rule "services_distinct" {
   # Same default as import_local_names_unique, import_local_names_are_services and local.import_routes.
   condition = (
-    length(distinct([var.service_name, var.inbound_mesh_service, var.outbound_service])) == 3 &&
+    length(distinct(concat(
+      [var.service_name, var.inbound_mesh_service, var.outbound_service],
+      var.metrics_enabled ? ["${var.service_name}-metrics", "${var.outbound_service}-metrics"] : [],
+    ))) == (var.metrics_enabled ? 5 : 3) &&
     alltrue([
-      for i in var.imports : !contains([var.service_name, var.inbound_mesh_service, var.outbound_service], i.local_name != "" ? i.local_name : "${lower(i.peer)}-${i.service}")
+      for i in var.imports : !contains(
+        concat(
+          [var.service_name, var.inbound_mesh_service, var.outbound_service],
+          var.metrics_enabled ? ["${var.service_name}-metrics", "${var.outbound_service}-metrics"] : [],
+        ),
+        i.local_name != "" ? i.local_name : "${lower(i.peer)}-${i.service}",
+      )
     ])
   )
-  error_message = "service_name, inbound_mesh_service, outbound_service and the local names of the imports are different services."
+  error_message = "service_name, inbound_mesh_service, outbound_service, the metrics services (<service_name>-metrics and <outbound_service>-metrics with metrics_enabled) and the local names of the imports are different services."
+}
+
+rule "metrics_service_names" {
+  condition     = !var.metrics_enabled || (strlen(var.service_name) <= 55 && strlen(var.outbound_service) <= 55)
+  error_message = "with metrics_enabled, service_name and outbound_service have at most 55 characters: their metrics services <name>-metrics are service names of at most 63."
 }
 
 rule "export_ports" {
@@ -527,6 +543,25 @@ rule "local_ports_not_dynamic" {
 rule "link_port_not_local" {
   condition     = var.port < var.local_port_base || var.port >= var.local_port_base + 100 + length(var.imports)
   error_message = "port is one of the local ports (local_port_base to local_port_base + 99 + the number of imports): the link port is published on the node, the local ports never are."
+}
+
+# A static metrics port, as every static port, stays out of the dynamic
+# port range, where the port may be taken by another allocation's dynamic
+# port and the group not placed; and out of the local ports, which the
+# metrics listener shares one network namespace with.
+rule "metrics_port_not_dynamic" {
+  condition     = !var.metrics_enabled || var.metrics_port == 0 || var.metrics_port + 1 < 20000 || var.metrics_port > 32000
+  error_message = "metrics_port and metrics_port + 1 (the outbound group's) are in 20000-32000, the default dynamic port range of the clients: choose a port below 19999 or above 32000, or 0 for dynamic ports."
+}
+
+rule "metrics_port_not_local" {
+  condition     = !var.metrics_enabled || var.metrics_port == 0 || var.metrics_port + 1 < var.local_port_base || var.metrics_port >= var.local_port_base + 100 + length(var.imports)
+  error_message = "metrics_port or metrics_port + 1 is one of the local ports (local_port_base to local_port_base + 99 + the number of imports)."
+}
+
+rule "metrics_port_not_link" {
+  condition     = !var.metrics_enabled || var.metrics_port == 0 || (var.port != var.metrics_port && var.port != var.metrics_port + 1)
+  error_message = "metrics_port or metrics_port + 1 is the link port (port)."
 }
 
 rule "envoy_resources" {

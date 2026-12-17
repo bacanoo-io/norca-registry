@@ -6,13 +6,434 @@ SPDX-License-Identifier: MPL-2.0
 # region-link
 
 Links services of independent Norca regions over mTLS through Envoy. A
-region exports a local service to named peer regions; a peer imports it as
-a local service that its mesh clients reach through their sidecars. The
-peers trust each other's public CA bundles, given as values: no trust root,
-token or secret is shared between the regions. One release per region.
+region **exports** a local service to named peer regions; a peer **imports**
+it as a local service that its mesh clients reach through their sidecars.
+Any TCP protocol passes, for example the replication of a database between
+two regions, or an application that writes into several regions.
 
-Needs Norca 0.3.0 or later.
+The regions stay independent: no trust root, token or secret is shared
+between them, and no Norca control traffic crosses a link. Each region
+trusts the public CA bundles of its peers, given as values (in git), and
+only the link listeners trust them. One release of the module per region.
 
-This module is being written: the variables, the link table, the inbound
-group (the exports) and the outbound group (the imports) are in place; the
-metrics and this README come next.
+Needs Norca 0.3.0 or later, native mTLS on the servers of every linked
+region, and Envoy on the nodes (an image or a binary; Norca does not ship
+Envoy).
+
+## How a link works
+
+A link connects a caller region to a receiver region, for one exported
+service. Here region eu calls the PostgreSQL that region us exports as `db`:
+
+```plaintext
+caller region eu                                  receiver region us
+                                                    link port 8443 of the inbound nodes
+client --mesh mTLS--> sidecar of us-db              (service region-link)
+                        |                             |
+                        v                             v
+                outbound link Envoy --- mTLS ---> inbound link Envoy
+                127.0.0.1:19100    SNI db.eu.us.link  chain (db, eu) -> 127.0.0.1:19001
+                (group outbound)                      |
+                                                      v
+                                    sidecar of region-link-in --mesh mTLS--> postgres
+```
+
+The job has two groups, one per direction. Norca gives each group its own
+workload identity, so the two directions have separate identities:
+
+| Group | Exists when | Identity (SPIFFE ID) | Role |
+| --- | --- | --- | --- |
+| `inbound` | `exports` is not empty | `spiffe://<trust domain>/ns/<namespace>/job/<job>/group/inbound` | the link gateway: listens on the link port, the only port the module publishes; the callers verify this identity |
+| `outbound` | `imports` is not empty | `spiffe://<trust domain>/ns/<namespace>/job/<job>/group/outbound` | the link client: the receivers admit this identity |
+
+**Inbound (exports).** The link Envoy of the group listens on the link port
+(`port`, 8443) of its nodes, with the workload certificate of the service
+`region-link` (mode `app`). It requires a client certificate. Each export
+has one filter chain per peer named in its `peers`, chosen by the SNI name.
+A chain admits only a certificate that chains to that peer's CA bundle and
+carries the SPIFFE ID of that peer's outbound group. A name with no chain is
+closed. The chain hands the stream to a local port, where the sidecar of the
+service `region-link-in` (mode `sidecar`, one upstream per export) takes it
+into the mesh. So the receiver's intentions decide what a link reaches.
+
+**Outbound (imports).** Each import is a local service named `local_name`
+(`<peer>-<service>` by default, e.g. `us-db`) in mode `sidecar`. Its sidecar
+accepts the mesh clients with mesh mTLS and enforces the caller region's
+intentions for `us-db`. It forwards to the import's local port, where the
+outbound link Envoy listens on 127.0.0.1. The Envoy calls the peer's link
+gateways (`addresses`) over TLS. It presents the outbound group's workload
+certificate, sends the SNI name of the import, and accepts only a gateway
+that chains to the peer's CA bundle and carries the SPIFFE ID of the peer's
+inbound group.
+
+**Only mesh clients.** An import is reached only through an upstream of a
+client's sidecar, so the caller's intentions always apply. Nothing of an
+import is published on the node, and there is no plain-DNS path to it.
+
+A region may export and import at once; each link is configured on both
+sides, as below.
+
+## Install
+
+One release per region, in each region's own cluster, with that region's
+values: its exports, its imports and its peers. In a GitOps repository the
+stack installs the module in every region, and the per-region values are in
+`regions/<region>.vars.hcl`.
+
+```shell
+# in region us (a server of us as NORCA_ADDR)
+norca rigger registry sync global
+norca rigger install norca/region-link --name region-link -f regions/us.vars.hcl
+# in region eu (a server of eu as NORCA_ADDR)
+norca rigger registry sync global
+norca rigger install norca/region-link --name region-link -f regions/eu.vars.hcl
+```
+
+In a stack the module is `source = "norca/region-link"`. From a checkout of
+this registry: `norca rigger install <checkout>/modules/region-link --name
+region-link -f <values>`. `norca rigger module render
+<checkout>/modules/region-link -f <values> --region us` prints the job and
+its outputs, the Envoy configurations among them, without a cluster.
+
+Example values are in [`examples/`](examples):
+[`two-regions-us.vars.hcl`](examples/two-regions-us.vars.hcl) and
+[`two-regions-eu.vars.hcl`](examples/two-regions-eu.vars.hcl) are the two
+sides of one link; [`envoy-binary.vars.hcl`](examples/envoy-binary.vars.hcl)
+runs an Envoy installed on the nodes; [`metrics.vars.hcl`](examples/metrics.vars.hcl)
+turns the metrics on. Their CA bundles are placeholders.
+
+`peers` has no default: every export and import names a peer, and a release
+without any link (`exports` and `imports` both empty) is refused.
+
+## The values of both regions
+
+us exports PostgreSQL to eu as `db`; eu exports its orders API to us as
+`api`. Both releases are in the namespace `default` with the job
+`region-link`, which the defaults of `peers.<region>.namespace` and `.job`
+assume.
+
+<table>
+<tr><th>region us (<code>regions/us.vars.hcl</code>)</th><th>region eu (<code>regions/eu.vars.hcl</code>)</th></tr>
+<tr><td>
+
+```hcl
+exports = [
+  { name = "db", service = "postgres",
+    peers = ["eu"] },
+]
+
+imports = [
+  { peer = "eu", service = "api",
+    addresses = ["gw1.eu.example.net:8443",
+                 "gw2.eu.example.net:8443"] },
+]
+
+peers = {
+  eu = {
+    # norca mtls roots -pem, in eu
+    ca_bundle = <<-EOT
+      -----BEGIN CERTIFICATE-----
+      ...
+      -----END CERTIFICATE-----
+    EOT
+  }
+}
+```
+
+</td><td>
+
+```hcl
+exports = [
+  { name = "api", service = "orders-api",
+    peers = ["us"] },
+]
+
+imports = [
+  { peer = "us", service = "db",
+    addresses = ["gw1.us.example.net:8443"] },
+]
+
+peers = {
+  us = {
+    # norca mtls roots -pem, in us
+    ca_bundle = <<-EOT
+      -----BEGIN CERTIFICATE-----
+      ...
+      -----END CERTIFICATE-----
+    EOT
+  }
+}
+```
+
+</td></tr>
+</table>
+
+What the two sides agree on, for eu's import of us's `db`:
+
+| | in the caller's values (eu) | in the receiver's values (us) |
+| --- | --- | --- |
+| the export | `imports[].service = "db"` | `exports[].name = "db"` |
+| the receiver | `imports[].peer = "us"`, a key of `peers` | us's own region name |
+| the caller | eu's own region name | `exports[].peers` names `eu`, a key of `peers` |
+| the gateways | `imports[].addresses`: us's inbound nodes, `host:port` on its link port | `port`, `host_network` and the placement of the inbound group |
+| the identities | `peers.us`: `trust_domain`, `namespace`, `job`, `inbound_group` of us's release | `peers.eu`: `trust_domain`, `namespace`, `job`, `outbound_group` of eu's release |
+
+A peer's `trust_domain` defaults to Norca's default for its region name:
+lower case, characters other than `a-z 0-9 . _ -` as `-`, then `.norca`
+(`eu.norca`; `us_east.norca` for `US_East`). Give it when the peer's
+servers set `mtls { trust_domain = "..." }`. A peer's `namespace`, `job`,
+`inbound_group` and `outbound_group` default to `default`, `region-link`,
+`inbound` and `outbound`.
+
+**SNI names.** The SNI name of a link is
+`<export>.<caller region>.<receiver region>.link`, with the region names in
+lower case: eu calls us's `db` as `db.eu.us.link`, us calls eu's `api` as
+`api.us.eu.link`. The name selects one filter chain of the receiver, and
+that chain trusts only that caller's CA bundle and SPIFFE ID: a peer that
+sends another peer's name fails the chain's certificate check. The receiver
+has no chain for a peer that an export's `peers` does not name.
+
+## Intentions
+
+The intentions of each region decide, as for any mesh connection (sidecars
+deny without an intention that allows):
+
+- **In the receiver**, a link reaches an exported service as the service
+  `region-link` (`service_name`) of the namespace of the release. For us's
+  export of `postgres` in the namespace `data`, with the release in
+  `default`:
+
+  ```shell
+  norca service intention create -namespace data default/region-link postgres
+  ```
+
+- **In the caller**, a local client reaches an import as its `local_name`,
+  a service of the namespace of the release. For eu's client `billing` in
+  the namespace `apps` and the import `us-db`:
+
+  ```shell
+  norca service intention create -namespace default apps/billing us-db
+  ```
+
+  The client's sidecar has an upstream of it:
+
+  ```hcl
+  mtls {
+    mode = "sidecar"
+    upstream "us-db" {
+      service    = "us-db"
+      namespace  = "default"
+      local_port = 5432
+    }
+  }
+  ```
+
+The receiver admits a peer region's link, not single remote workloads;
+which callers of the peer use the link is decided by the peer's own
+intentions.
+
+## CA bundles and rotation
+
+A peer's `ca_bundle` is the PEM text of every root of the peer's trust
+bundle, from the peer's cluster:
+
+```shell
+norca mtls roots -pem > regions/ca/us.pem     # in region us
+```
+
+`-pem` prints the active, the prepared and the retired roots. Commit the
+file, and give its text as `peers.us.ca_bundle` in the values of every
+region that links with us. The roots are public; no key leaves the region.
+
+**Renewal under the same CA** needs nothing: the link Envoys read their
+certificate and key through file-based SDS and take a renewed certificate
+without a restart and without dropping a link.
+
+**CA rotation without failing links.** The CA of a region rotates in two
+steps, so that its peers trust the new CA before it signs anything:
+
+1. `norca mtls ca prepare` (in us): the new CA enters us's trust bundle and
+   signs nothing yet. The command prints its root ID.
+2. `norca mtls roots -pem` (in us) now prints the old and the new root. Put
+   them into `peers.us.ca_bundle` of every peer and apply their releases.
+3. `norca mtls ca activate -root-id <ID>` (in us): the new CA signs, the
+   clients of us issue their tasks' certificates again with it, and the old
+   CA retires. The peers trust both already.
+4. Later, once the retired CA has left us's trust bundle (`leaf_cert_ttl`
+   plus an hour after the activation), `norca mtls roots -pem` no longer
+   prints it: update the peers again to drop it.
+
+The **automatic rotation** of the leader works the same way: at two thirds
+of the CA's lifetime (`ca_cert_ttl`) it prepares the next CA, and it
+activates it `ca_activation_delay` later (default `720h`, 30 days; in the
+`mtls` block of the server configuration). Watch for a prepared CA
+(`norca mtls roots`, or the gauge `norca.server.mtls.ca.prepared`) and
+update the peers within that delay. When less than `leaf_cert_ttl` is left
+of the active CA, the leader activates the prepared CA early, without
+waiting for the delay, and logs a warning, so that the active CA never
+expires. `ca_activation_delay = "0"` turns the two steps off: the
+automatic rotation then activates at once.
+
+**`norca mtls ca rotate` interrupts the links**: it prepares and activates
+in one step, and the peers refuse the certificates of the new CA until
+their values hold it. A change of the trust domain is one step as well; the
+peers' `trust_domain` values change with it anyway.
+
+Applying new values, such as a new `ca_bundle`, changes the CA files of the
+link tasks, which are templates of the job: Norca replaces the allocations
+of the groups that hold them. Connections through a replaced instance are
+closed and their clients connect again; with two or more instances
+(`inbound_count`, `outbound_count`) the others keep serving meanwhile.
+
+## Ports
+
+- **The link port** (`port`, 8443): the only port of the module on a node
+  besides the metrics, static, on `host_network` when given (the interface
+  the peer regions reach). The callers' `addresses` name it.
+- **The local ports**, inside the groups' network namespaces only and never
+  published: from `local_port_base` (19000), the inbound mesh service
+  (19000), the exports (19001 and up), the outbound app service (19090) and
+  the imports (19100 and up). They stay **outside the clients' dynamic port
+  range** (`min_dynamic_port` to `max_dynamic_port`, 20000 to 32000 by
+  default), because the injected sidecars listen on a dynamic port in the
+  same network namespace. The module refuses local ports in 20000-32000. On
+  clients with another dynamic port range, choose `local_port_base` so that
+  `local_port_base` to `local_port_base + 99 + <the number of imports>` is
+  outside it.
+- **The metrics ports**, with `metrics_enabled` (see [Metrics](#metrics)).
+
+**The outbound app service in the catalog.** The service `region-link-out`
+(`outbound_service`) holds the client certificate of the links (mode
+`app`). It shows in the catalog with an empty address and the port 19090,
+on which nothing listens and which is never published: it is there for the
+identity only.
+
+## Envoy
+
+The link Envoys run with `envoy_driver` (`docker` by default, `podman`, or
+`exec` with `envoy_binary`, an Envoy installed on the nodes), in the
+network namespace of their group. Their configuration is static JSON that
+the task's templates write (`local/envoy/inbound.json` or `outbound.json`,
+`local/envoy/sds-cert.json`, `local/peers/<peer>.pem`); the certificate and
+key are the files of the mtls hook in the task's `secrets/mtls`.
+
+The **image** and the **log level** default to the node meta of the
+injected sidecars, `norca.mtls.envoy_image` and `norca.mtls.envoy_log_level`
+(the image also from `norca.mtls.envoy_registry`, `envoy_tag` and
+`envoy_digest`). The client fills in Norca's defaults when a node does not
+set them (`docker.io/envoyproxy/envoy:v1.40.1`, `info`). `envoy_image` and
+`envoy_log_level` set them for the release.
+
+**Health checks.** The outbound Envoy checks each gateway address of an
+import with a plain TCP connection every 10 seconds (2 failures take it
+out, 1 success brings it back). A link goes only to a gateway that passes:
+there is no panic mode, so when every gateway fails, a new link fails at
+once instead of trying failing gateways. A link whose gateway refuses the
+connection or the TLS handshake tries another one (at most three
+attempts). The check does not use TLS, because a TLS check would pass the
+gateway and open a connection to the exported service each time. So **a
+gateway with a wrong certificate or CA bundle passes the check**; it shows
+only when a client connects: the link fails, and the outbound Envoy logs
+the certificate error.
+
+**Idle links.** A link that carries no byte for an hour is closed: Envoy's
+TCP proxy default, which the link Envoys and every mesh sidecar on the way
+keep. Keep long-lived idle connections, such as those of a connection pool,
+alive below that: with the application's keepalive, or a pool's idle
+timeout or maximum lifetime under an hour.
+
+**Memory.** Each group runs its link Envoy (`envoy_resources`, 200 MHz /
+128 MB by default) and one injected sidecar per mesh service (100 MHz /
+128 MB each): one sidecar in the inbound group, **one sidecar per import**
+in the outbound group. A region with 10 imports reserves about 1.4 GB for
+its outbound group, per instance.
+
+## Metrics
+
+With `metrics_enabled = true` each link Envoy has:
+
+- its admin interface on `127.0.0.1` and the dynamic port `envoy_admin`
+  only, inside the group's network namespace;
+- a listener on the port `metrics` (dynamic, or `metrics_port` for the
+  inbound group and `metrics_port + 1` for the outbound group, on the
+  default network of the node) whose only route forwards
+  `GET /stats/prometheus` to the admin interface; every other request,
+  `POST /quitquitquit` and `/logging` included, finds no route (404);
+- a service tagged `metrics`, without mTLS: `<service_name>-metrics` for
+  the inbound group (`region-link-metrics`), `<outbound_service>-metrics`
+  for the outbound group (`region-link-out-metrics`).
+
+The [otel-collector module](../otel-collector/README.md) scrapes them with
+`region_link_metrics_services = ["region-link-metrics",
+"region-link-out-metrics"]` and the namespace of the release in its
+`discovery_namespaces`. The statistics are Envoy's: per export and peer
+(`export_<export>_<peer>`) and per import (`import_<peer>_<service>`), the
+connections, the bytes and the health of each gateway address.
+
+A static `metrics_port` stays out of the clients' dynamic port range, the
+local ports and the link port; the module refuses it otherwise.
+
+## Limitations
+
+- **No failover between regions.** An import reaches the gateways of one
+  peer region. When that region is down, the import is down; no other
+  region takes over its traffic.
+- No discovery across regions: the peers' gateway addresses and exported
+  names are values.
+- One release per region; the module never installs into several regions
+  in one request.
+- The local port check knows the default dynamic port range only (see
+  [Ports](#ports)).
+
+## Variables
+
+| Variable | Default | |
+| --- | --- | --- |
+| `job_name` | `region-link` | the job, in the namespace of the release; the peers name both (`peers.<region>.job`, `.namespace`) |
+| `datacenters`, `node_pool`, `constraints` | `["*"]`, `""`, `[]` | placement, e.g. the pool of the gateway nodes |
+| `inbound_count`, `outbound_count` | `1`, `1` | instances of each group |
+| `distinct_hosts` | `true` | the instances of a group on different nodes |
+| `port`, `host_network` | `8443`, `""` | the link port and its host network |
+| `local_port_base` | `19000` | the first local port, see [Ports](#ports) |
+| `service_name` | `region-link` | the inbound link listener: the source of the receiver's intentions |
+| `inbound_mesh_service` | `region-link-in` | the inbound sidecar service, with one upstream per export |
+| `outbound_service` | `region-link-out` | the outbound client identity |
+| `exports` | `[]` | `{name, service, namespace = "", peers}`: `name` is what the peers import (`a-z 0-9 -`); `namespace` empty: the release's |
+| `imports` | `[]` | `{peer, service, local_name = "", addresses}`: `addresses` are the peer's gateways, `host:port` (`[v6]:port`, or a DNS name as host) |
+| `peers` | (required) | region name -> `{ca_bundle, trust_domain = "", namespace = "default", job = "region-link", inbound_group = "inbound", outbound_group = "outbound"}` |
+| `envoy_driver` | `docker` | `docker`, `podman` or `exec` |
+| `envoy_image` | `""` | e.g. `docker.io/envoyproxy/envoy:v1.40.1`; empty: the node meta |
+| `envoy_binary` | `""` | `exec`: the path of Envoy on the nodes |
+| `envoy_log_level` | `""` | empty: the node meta (default `info`) |
+| `envoy_resources` | `{cpu = 200, memory = 128}` | each link Envoy task |
+| `metrics_enabled`, `metrics_port` | `false`, `0` | see [Metrics](#metrics) |
+
+The values are checked against the `validation` blocks and rules of
+[`variables.hcl`](variables.hcl) before rendering: unknown peers, duplicate
+local names, names that are not SPIFFE segments or service names, region
+names that differ only in case, CA bundles without a certificate, and ports
+that collide are refused with a message.
+
+## Outputs
+
+- `export_chains`: one entry per export and peer: the SNI name, the peer,
+  its CA file, the local port.
+- `import_routes`: one entry per import: the local name and port, the SNI
+  name, the gateway addresses, the peer's CA file.
+- `peer_trust_domain`, `peer_spiffe_outbound`, `peer_spiffe_inbound`: per
+  peer, the trust domain and the identities this region admits and
+  verifies.
+
+For review (`rigger module render`) and the module's tests only: the Envoy
+configurations as the tasks write them, `inbound_envoy_config`,
+`outbound_envoy_config` and `envoy_cert_secret` (the SDS file).
+
+## Checks
+
+- `norca job status region-link`: the groups `inbound` (with exports) and
+  `outbound` (with imports), each with the task `link` and its injected
+  sidecars (`mtls-proxy-<service>`).
+- `norca service info region-link`: the link listener on each inbound node
+  with its link port, the addresses the peers' `addresses` name.
+- `norca alloc logs <alloc> link`: the link Envoy; a peer's certificate
+  error shows there (`verify cert failed`).

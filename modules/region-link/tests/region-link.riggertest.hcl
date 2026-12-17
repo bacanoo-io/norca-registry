@@ -223,7 +223,7 @@ test "a local name that is a service of the module is refused" {
     imports = [{ peer = "us", service = "db", local_name = "region-link-out", addresses = ["192.0.2.10:8443"] }]
   }
 
-  expect_error = "service_name, inbound_mesh_service, outbound_service and the local names of the imports are different services"
+  expect_error = "service_name, inbound_mesh_service, outbound_service, the metrics services (<service_name>-metrics and <outbound_service>-metrics with metrics_enabled) and the local names of the imports are different services"
 }
 
 test "two services of the module with one name are refused" {
@@ -233,7 +233,7 @@ test "two services of the module with one name are refused" {
     exports              = [{ name = "db", service = "postgres", peers = ["us"] }]
   }
 
-  expect_error = "service_name, inbound_mesh_service, outbound_service and the local names of the imports are different services"
+  expect_error = "service_name, inbound_mesh_service, outbound_service, the metrics services (<service_name>-metrics and <outbound_service>-metrics with metrics_enabled) and the local names of the imports are different services"
 }
 
 test "89 exports fit" {
@@ -1001,8 +1001,8 @@ test "no host port for imports" {
   }
 
   assert {
-    condition     = length(try(resource.job["region-link"].group.outbound.network.port, {})) == 0
-    error_message = "the outbound group has no port block: nothing of it is published on the node"
+    condition     = resource.job["region-link"].group.outbound.network.port == {}
+    error_message = "the outbound group has no port: nothing of it is published on the node"
   }
 
   assert {
@@ -1043,7 +1043,7 @@ test "an import is a sidecar service" {
   }
 
   assert {
-    condition     = alltrue([for s in resource.job["region-link"].group.outbound.service : try(length(s.mtls.upstream), 0) == 0])
+    condition     = [for s in resource.job["region-link"].group.outbound.service : s.mtls.upstream] == [{}, {}, {}]
     error_message = "the services of the outbound group have no upstreams"
   }
 }
@@ -1362,4 +1362,383 @@ test "Envoy reads each peer CA where the task writes it" {
     ])) == sort([for t in resource.job["region-link"].group.outbound.task.link.template : t.destination if can(regex("^local/peers/", t.destination))])
     error_message = "the outbound Envoy reads the peer CA files its task writes"
   }
+}
+
+# Both groups come from one group block: the task, its files and the
+# metrics are the same code for both directions.
+
+test "the groups differ only in their data" {
+  values = {
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition     = keys(resource.job["region-link"].group) == ["inbound", "outbound"]
+    error_message = "the job has the groups inbound and outbound"
+  }
+
+  assert {
+    condition = [
+      for g in ["inbound", "outbound"] : [
+        resource.job["region-link"].group[g].task.link.kind,
+        resource.job["region-link"].group[g].task.link.config.args[1],
+        [for t in resource.job["region-link"].group[g].task.link.template : t.destination],
+      ]
+      ] == [
+      ["region-link:inbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/inbound.json", ["local/envoy/inbound.json", "local/envoy/sds-cert.json", "local/peers/us.pem"]],
+      ["region-link:outbound", "${runtime_env("NORCA_TASK_DIR")}/envoy/outbound.json", ["local/envoy/outbound.json", "local/envoy/sds-cert.json", "local/peers/us.pem"]],
+    ]
+    error_message = "the task of each group is of its direction's kind and reads its direction's configuration"
+  }
+
+  assert {
+    condition = (
+      resource.job["region-link"].group.inbound.task.link.resources == resource.job["region-link"].group.outbound.task.link.resources &&
+      resource.job["region-link"].group.inbound.task.link.logs == resource.job["region-link"].group.outbound.task.link.logs &&
+      resource.job["region-link"].group.inbound.task.link.constraint == resource.job["region-link"].group.outbound.task.link.constraint &&
+      resource.job["region-link"].group.inbound.task.link.shutdown_delay == resource.job["region-link"].group.outbound.task.link.shutdown_delay
+    )
+    error_message = "the two tasks share resources, logs, constraint and shutdown delay"
+  }
+}
+
+# The links themselves.
+
+test "a link goes only to a gateway that passes the check" {
+  values = {
+    peers = {
+      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
+      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n" }
+    }
+    imports = [
+      { peer = "us", service = "db", addresses = ["192.0.2.10:8443", "192.0.2.11:8443"] },
+      { peer = "us", service = "kv", addresses = ["192.0.2.10:8443"] },
+      { peer = "ap", service = "db", addresses = ["192.0.2.20:8443", "192.0.2.21:8443", "192.0.2.22:8443", "192.0.2.23:8443"] },
+    ]
+  }
+
+  assert {
+    condition = [
+      for c in output.outbound_envoy_config.static_resources.clusters : c.common_lb_config
+    ] == [for i in range(3) : { healthy_panic_threshold = { value = 0 } }]
+    error_message = "no panic mode: with every gateway failing the check, no link goes to any of them"
+  }
+
+  assert {
+    condition = [
+      for l in output.outbound_envoy_config.static_resources.listeners : l.filter_chains[0].filters[0].typed_config.max_connect_attempts
+    ] == [2, 1, 3]
+    error_message = "a link tries each gateway of the import once, at most three"
+  }
+}
+
+test "an idle link is closed after an hour on both sides" {
+  values = {
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }, { name = "kv", service = "redis", peers = ["us"] }]
+    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition = [
+      for fc in output.inbound_envoy_config.static_resources.listeners[0].filter_chains : fc.filters[0].typed_config.idle_timeout
+    ] == ["3600s", "3600s"]
+    error_message = "every chain of the inbound Envoy closes a link idle for 3600s"
+  }
+
+  assert {
+    condition = [
+      for l in output.outbound_envoy_config.static_resources.listeners : l.filter_chains[0].filters[0].typed_config.idle_timeout
+    ] == ["3600s"]
+    error_message = "every import listener of the outbound Envoy closes a link idle for 3600s"
+  }
+}
+
+# Metrics: the admin interface on 127.0.0.1, a listener for
+# GET /stats/prometheus only, a <service>-metrics service per group.
+
+test "no metrics by default" {
+  values = {
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition = (
+      !contains(keys(output.inbound_envoy_config), "admin") &&
+      !contains(keys(output.outbound_envoy_config), "admin")
+    )
+    error_message = "no admin interface without metrics_enabled"
+  }
+
+  assert {
+    condition = (
+      [for l in output.inbound_envoy_config.static_resources.listeners : l.name] == ["link"] &&
+      [for l in output.outbound_envoy_config.static_resources.listeners : l.name] == ["us-db"] &&
+      [for c in output.inbound_envoy_config.static_resources.clusters : c.name] == ["export_db"] &&
+      [for c in output.outbound_envoy_config.static_resources.clusters : c.name] == ["import_us_db"]
+    )
+    error_message = "no metrics listener and no admin cluster without metrics_enabled"
+  }
+
+  assert {
+    condition = (
+      keys(resource.job["region-link"].group.inbound.network.port) == ["link"] &&
+      [for s in resource.job["region-link"].group.inbound.service : s.name] == ["region-link", "region-link-in"] &&
+      [for s in resource.job["region-link"].group.outbound.service : s.name] == ["region-link-out", "us-db"]
+    )
+    error_message = "no metrics port and no metrics service without metrics_enabled"
+  }
+}
+
+test "metrics in both groups" {
+  values = {
+    metrics_enabled = true
+    host_network    = "public"
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition = (
+      keys(resource.job["region-link"].group.inbound.network.port) == ["envoy_admin", "link", "metrics"] &&
+      keys(resource.job["region-link"].group.outbound.network.port) == ["envoy_admin", "metrics"]
+    )
+    error_message = "each group has the ports metrics and envoy_admin; the inbound group also the link port"
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for g in ["inbound", "outbound"] : [
+        for k in ["metrics", "envoy_admin"] :
+        [
+          resource.job["region-link"].group[g].network.port[k].static == null,
+          resource.job["region-link"].group[g].network.port[k].to == null,
+          resource.job["region-link"].group[g].network.port[k].host_network == null,
+        ]
+      ]
+    ]))
+    error_message = "the metrics and admin ports are dynamic, on the default network of the node"
+  }
+
+  assert {
+    condition     = resource.job["region-link"].group.inbound.network.port.link.host_network == "public"
+    error_message = "host_network is the link port's"
+  }
+
+  assert {
+    condition = [
+      for s in resource.job["region-link"].group.inbound.service : [s.name, s.port, s.provider, s.tags] if !contains(keys(s), "mtls")
+    ] == [["region-link-metrics", "metrics", "nomad", ["metrics"]]]
+    error_message = "the inbound group registers <service_name>-metrics on the port metrics, tagged metrics, without mTLS"
+  }
+
+  assert {
+    condition = [
+      for s in resource.job["region-link"].group.outbound.service : [s.name, s.port, s.provider, s.tags] if !contains(keys(s), "mtls")
+    ] == [["region-link-out-metrics", "metrics", "nomad", ["metrics"]]]
+    error_message = "the outbound group registers <outbound_service>-metrics on the port metrics, tagged metrics, without mTLS"
+  }
+
+  assert {
+    condition = (
+      [for t in resource.job["region-link"].group.inbound.task.link.template : t.data if t.destination == "local/envoy/inbound.json"] == [jsonencode(output.inbound_envoy_config)] &&
+      [for t in resource.job["region-link"].group.outbound.task.link.template : t.data if t.destination == "local/envoy/outbound.json"] == [jsonencode(output.outbound_envoy_config)]
+    )
+    error_message = "the tasks write the configuration with the metrics"
+  }
+}
+
+test "the admin interface listens on 127.0.0.1 only" {
+  values = {
+    metrics_enabled = true
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition = (
+      output.inbound_envoy_config.admin == { address = { socket_address = { address = "127.0.0.1", port_value = runtime_env("NORCA_PORT_envoy_admin") } } } &&
+      output.outbound_envoy_config.admin == { address = { socket_address = { address = "127.0.0.1", port_value = runtime_env("NORCA_PORT_envoy_admin") } } }
+    )
+    error_message = "the admin interface of each Envoy is on 127.0.0.1 and the port envoy_admin"
+  }
+
+  assert {
+    condition = alltrue([
+      for cfg in [output.inbound_envoy_config, output.outbound_envoy_config] :
+      [for c in cfg.static_resources.clusters : c if c.name == "norca_envoy_admin"] == [{
+        name            = "norca_envoy_admin"
+        type            = "STATIC"
+        connect_timeout = "1s"
+        load_assignment = {
+          cluster_name = "norca_envoy_admin"
+          endpoints = [{
+            lb_endpoints = [{ endpoint = { address = { socket_address = { address = "127.0.0.1", port_value = runtime_env("NORCA_PORT_envoy_admin") } } } }]
+          }]
+        }
+      }]
+    ])
+    error_message = "the metrics listener reaches the admin interface on 127.0.0.1"
+  }
+}
+
+test "the metrics listener serves only GET /stats/prometheus" {
+  values = {
+    metrics_enabled = true
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition = (
+      [for l in output.inbound_envoy_config.static_resources.listeners : l.name] == ["link", "norca_metrics"] &&
+      [for l in output.outbound_envoy_config.static_resources.listeners : l.name] == ["us-db", "norca_metrics"]
+    )
+    error_message = "each Envoy has the listener norca_metrics after its links"
+  }
+
+  assert {
+    condition = alltrue([
+      for cfg in [output.inbound_envoy_config, output.outbound_envoy_config] :
+      [for l in cfg.static_resources.listeners : l.address.socket_address if l.name == "norca_metrics"] == [{ address = "0.0.0.0", port_value = runtime_env("NORCA_PORT_metrics") }]
+    ])
+    error_message = "the metrics listener is on the port metrics"
+  }
+
+  assert {
+    condition = alltrue([
+      for cfg in [output.inbound_envoy_config, output.outbound_envoy_config] :
+      [
+        for l in cfg.static_resources.listeners : [
+          for fc in l.filter_chains : [
+            for f in fc.filters : [f.name, f.typed_config.route_config.virtual_hosts]
+          ]
+        ] if l.name == "norca_metrics"
+        ] == [[[[
+          "envoy.filters.network.http_connection_manager",
+          [{
+            name    = "metrics"
+            domains = ["*"]
+            routes = [{
+              match = {
+                path    = "/stats/prometheus"
+                headers = [{ name = ":method", string_match = { exact = "GET" } }]
+              }
+              route = { cluster = "norca_envoy_admin" }
+            }]
+          }],
+      ]]]]
+    ])
+    error_message = "the one route of the metrics listener is GET /stats/prometheus to the admin interface; every other request finds no route"
+  }
+}
+
+test "static metrics ports" {
+  values = {
+    metrics_enabled = true
+    metrics_port    = 9102
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
+    imports         = [{ peer = "us", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition = (
+      resource.job["region-link"].group.inbound.network.port.metrics.static == 9102 &&
+      resource.job["region-link"].group.outbound.network.port.metrics.static == 9103 &&
+      resource.job["region-link"].group.inbound.network.port.metrics.to == null &&
+      resource.job["region-link"].group.outbound.network.port.metrics.to == null &&
+      resource.job["region-link"].group.inbound.network.port.envoy_admin.static == null &&
+      resource.job["region-link"].group.outbound.network.port.envoy_admin.static == null
+    )
+    error_message = "the inbound metrics listener is on metrics_port, the outbound one on metrics_port + 1; the admin ports stay dynamic"
+  }
+}
+
+test "static metrics ports above the dynamic port range fit" {
+  values = {
+    metrics_enabled = true
+    metrics_port    = 32001
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  assert {
+    condition     = resource.job["region-link"].group.inbound.network.port.metrics.static == 32001
+    error_message = "a metrics_port above 32000 fits"
+  }
+}
+
+test "a metrics port in the dynamic port range is refused" {
+  values = {
+    metrics_enabled = true
+    metrics_port    = 19999
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  expect_error = "metrics_port and metrics_port + 1 (the outbound group's) are in 20000-32000"
+}
+
+test "a metrics port among the local ports is refused" {
+  values = {
+    metrics_enabled = true
+    metrics_port    = 18999
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  expect_error = "metrics_port or metrics_port + 1 is one of the local ports"
+}
+
+test "a metrics port on the link port is refused" {
+  values = {
+    metrics_enabled = true
+    metrics_port    = 8442
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  expect_error = "metrics_port or metrics_port + 1 is the link port"
+}
+
+test "a metrics port is free without metrics" {
+  values = {
+    metrics_port = 20000
+    peers        = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports      = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  assert {
+    condition     = keys(resource.job["region-link"].group.inbound.network.port) == ["link"]
+    error_message = "metrics_port is not checked and not used without metrics_enabled"
+  }
+}
+
+test "a metrics service that is an import is refused" {
+  values = {
+    metrics_enabled = true
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports         = [{ peer = "us", service = "db", local_name = "region-link-out-metrics", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  expect_error = "the local names of the imports are different services"
+}
+
+test "a metrics service name past 63 characters is refused" {
+  values = {
+    metrics_enabled = true
+    service_name    = "a${join("", [for n in range(55) : "b"])}"
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports         = [{ name = "db", service = "postgres", peers = ["us"] }]
+  }
+
+  expect_error = "service_name and outbound_service have at most 55 characters"
 }
