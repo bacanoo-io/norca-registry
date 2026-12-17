@@ -292,7 +292,8 @@ variable "peers" {
     inbound_group  = optional(string, "inbound")
     outbound_group = optional(string, "outbound")
   }))
-  default = {}
+  # No default: every export and import names a peer, and a release has at
+  # least one of them.
 
   ui {
     tab   = "links"
@@ -433,6 +434,13 @@ variable "metrics_port" {
 # Rules: conditions across the variables, checked before rendering.
 # ---------------------------------------------------------------------------
 
+# Each direction is a group that exists only with links in it: without
+# exports and imports the job would have no group, which Norca refuses.
+rule "links_given" {
+  condition     = length(var.exports) + length(var.imports) > 0
+  error_message = "exports and imports are both empty: a release links at least one service, as an export or an import."
+}
+
 rule "exports_peers_known" {
   condition     = alltrue(flatten([for e in var.exports : [for p in e.peers : contains(keys(var.peers), p)]]))
   error_message = "exports[].peers names a region which is not in peers: every peer of an export needs its CA bundle in peers."
@@ -470,6 +478,13 @@ rule "import_local_names_unique" {
   # Same default as import_local_names_are_services, services_distinct and local.import_routes.
   condition     = length(distinct([for i in var.imports : i.local_name != "" ? i.local_name : "${lower(i.peer)}-${i.service}"])) == length(var.imports)
   error_message = "two imports have the same local_name (an empty local_name is <peer>-<service>): each import is its own local service."
+}
+
+# The Envoy cluster of an import is named by its peer and service; one
+# service of a peer is imported once, under one local name.
+rule "imports_distinct" {
+  condition     = length(distinct([for i in var.imports : "${i.peer}/${i.service}"])) == length(var.imports)
+  error_message = "two imports name one service of one peer: import it once, under one local_name."
 }
 
 rule "import_local_names_are_services" {

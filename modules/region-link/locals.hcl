@@ -28,8 +28,11 @@ locals {
     for p, v in var.peers : p => "spiffe://${local.peer_trust_domain[p]}/ns/${v.namespace}/job/${v.job}/group/${v.inbound_group}"
   }
 
-  # The CA bundle of a peer as a file of a link task.
-  peer_ca_file = { for p in keys(var.peers) : p => "local/peers/${p}.pem" }
+  # The CA bundle of a peer as a file of a link task: its name in the task's
+  # local directory, and the destination of the template that writes it.
+  # Envoy reads it as local.peer_ca_task_file.
+  peer_ca_name = { for p in keys(var.peers) : p => "peers/${p}.pem" }
+  peer_ca_file = { for p, n in local.peer_ca_name : p => "local/${n}" }
 
   # The local ports, inside the groups' network namespaces only.
   inbound_mesh_port    = var.local_port_base
@@ -88,9 +91,15 @@ locals {
   mtls_dir  = "${runtime_env("NORCA_SECRETS_DIR")}/mtls"
   envoy_dir = "${local.task_dir}/envoy"
 
-  # The peers whose CA bundles the inbound group trusts: those that an
-  # export names.
-  inbound_peers = distinct(flatten([for e in var.exports : e.peers]))
+  # NORCA_TASK_DIR is the task's local directory: the template destination
+  # local/peers/<peer>.pem is <task dir>/peers/<peer>.pem in the task.
+  peer_ca_task_file = { for p, n in local.peer_ca_name : p => "${local.task_dir}/${n}" }
+
+  # The peers whose CA bundles a group trusts, each once: the inbound group
+  # those that an export names, the outbound group those that an import
+  # names.
+  inbound_peers  = distinct(flatten([for e in var.exports : e.peers]))
+  outbound_peers = distinct([for i in var.imports : i.peer])
 
   # The workload certificate as an SDS secret in a file. Envoy reads the
   # certificate and the key again when a file is moved into their directory,
@@ -149,7 +158,7 @@ locals {
                 common_tls_context = {
                   tls_certificate_sds_secret_configs = local.envoy_cert_sds
                   validation_context = {
-                    trusted_ca = { filename = "${local.task_dir}/peers/${c.peer}.pem" }
+                    trusted_ca = { filename = local.peer_ca_task_file[c.peer] }
                     match_typed_subject_alt_names = [{
                       san_type = "URI"
                       matcher  = { exact = local.peer_spiffe_outbound[c.peer] }
@@ -181,6 +190,97 @@ locals {
                 endpoint = { address = { socket_address = { address = "127.0.0.1", port_value = local.export_upstream_port[e.name] } } }
               }]
             }]
+          }
+        }
+      ]
+    }
+  }
+
+  # The outbound link Envoy: one listener per import on 127.0.0.1 and the
+  # import's local port, where the sidecar of the import's service hands over
+  # the streams of the mesh clients, and a TCP proxy to the import's cluster.
+  # The cluster reaches the peer's link gateways with the workload
+  # certificate of the outbound group, the SNI name of the import, and trusts
+  # only the peer's CA bundle and the SPIFFE ID of the peer's inbound group.
+  envoy_outbound = {
+    node = {
+      id      = "${runtime_env("NORCA_ALLOC_ID")}-${runtime_env("NORCA_TASK_NAME")}"
+      cluster = var.outbound_service
+    }
+    static_resources = {
+      listeners = [
+        for r in local.import_routes : {
+          name    = r.local_name
+          address = { socket_address = { address = "127.0.0.1", port_value = r.port } }
+          filter_chains = [{
+            filters = [{
+              name = "envoy.filters.network.tcp_proxy"
+              typed_config = {
+                "@type"     = "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy"
+                stat_prefix = "import_${r.peer}_${r.service}"
+                cluster     = "import_${r.peer}_${r.service}"
+              }
+            }]
+          }]
+        }
+      ]
+      clusters = [
+        for r in local.import_routes : {
+          name              = "import_${r.peer}_${r.service}"
+          type              = "STRICT_DNS"
+          dns_lookup_family = "V4_PREFERRED"
+          connect_timeout   = "5s"
+          load_assignment = {
+            cluster_name = "import_${r.peer}_${r.service}"
+            endpoints = [{
+              # host:port, an IPv6 host in brackets.
+              lb_endpoints = [
+                for a in r.addresses : {
+                  endpoint = { address = { socket_address = {
+                    address    = trim(regex_replace(a, ":[0-9]+$", ""), "[]")
+                    port_value = tonumber(regex(":([0-9]+)$", a)[0])
+                  } } }
+                }
+              ]
+            }]
+          }
+          # A gateway that does not take a connection gets no new links while
+          # another one does. The check connects without TLS: the gateway
+          # closes a connection without an SNI name, while a TLS check would
+          # pass the gateway and open a connection to the exported service.
+          health_checks = [{
+            timeout                         = "5s"
+            interval                        = "10s"
+            unhealthy_threshold             = 2
+            healthy_threshold               = 1
+            tcp_health_check                = {}
+            transport_socket_match_criteria = { health_check = "tcp" }
+          }]
+          transport_socket_matches = [{
+            name  = "health_check"
+            match = { health_check = "tcp" }
+            transport_socket = {
+              name         = "envoy.transport_sockets.raw_buffer"
+              typed_config = { "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.raw_buffer.v3.RawBuffer" }
+            }
+          }]
+          # The links: mTLS to the peer's gateway.
+          transport_socket = {
+            name = "envoy.transport_sockets.tls"
+            typed_config = {
+              "@type" = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext"
+              sni     = r.sni
+              common_tls_context = {
+                tls_certificate_sds_secret_configs = local.envoy_cert_sds
+                validation_context = {
+                  trusted_ca = { filename = local.peer_ca_task_file[r.peer] }
+                  match_typed_subject_alt_names = [{
+                    san_type = "URI"
+                    matcher  = { exact = local.peer_spiffe_inbound[r.peer] }
+                  }]
+                }
+              }
+            }
           }
         }
       ]

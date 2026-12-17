@@ -136,7 +136,115 @@ job "region-link" {
           for_each = local.inbound_peers
 
           content {
-            destination = "local/peers/${template.value}.pem"
+            destination = local.peer_ca_file[template.value]
+            data        = var.peers[template.value].ca_bundle
+          }
+        }
+      }
+    }
+  }
+
+  # The imports: each is a local service whose sidecar takes the mesh
+  # clients' streams (their upstream names the service) and hands them to
+  # the link Envoy on the import's local port; the Envoy carries them over
+  # mTLS to the peer's link gateways. The intentions of this region
+  # (a client -> the import's local name) decide who reaches an import.
+  dynamic "group" {
+    for_each = length(var.imports) > 0 ? ["outbound"] : []
+    labels   = [group.value]
+
+    content {
+      count = var.outbound_count
+
+      # No port on the node: the local ports of the imports are listeners of
+      # the link Envoy inside the network namespace, reached only through
+      # the sidecars of the import services.
+      network {
+        mode = "bridge"
+      }
+
+      dynamic "constraint" {
+        for_each = var.distinct_hosts ? [1] : []
+
+        content {
+          operator = "distinct_hosts"
+          value    = "true"
+        }
+      }
+
+      # The client certificate of the links (mode app): the peers admit the
+      # SPIFFE ID of this group. Nothing listens on its port, which is not
+      # published either; the service is there for the identity.
+      service {
+        name     = var.outbound_service
+        port     = tostring(local.outbound_app_port)
+        provider = "nomad"
+
+        mtls {
+          mode = "app"
+        }
+      }
+
+      # One service per import: Norca injects its sidecar, which accepts the
+      # mesh clients with mesh mTLS and forwards to the import's local port.
+      dynamic "service" {
+        for_each = local.import_routes
+
+        content {
+          name     = service.value.local_name
+          port     = tostring(service.value.port)
+          provider = "nomad"
+
+          mtls {
+            mode = "sidecar"
+          }
+        }
+      }
+
+      task "link" {
+        kind   = "region-link:outbound"
+        driver = var.envoy_driver
+
+        config {
+          image   = local.container ? local.envoy_image : null
+          command = local.container ? null : var.envoy_binary
+          args    = ["-c", "${local.envoy_dir}/outbound.json", "-l", local.envoy_level, "--disable-hot-restart"]
+        }
+
+        # Only Norca clients write the mTLS files the task reads.
+        constraint {
+          attribute = runtime("attr.norca.version")
+          operator  = "is_set"
+        }
+
+        shutdown_delay = "5s"
+
+        logs {
+          max_files     = 2
+          max_file_size = 2
+        }
+
+        resources {
+          cpu    = var.envoy_resources.cpu
+          memory = var.envoy_resources.memory
+        }
+
+        template {
+          destination = "local/envoy/outbound.json"
+          data        = jsonencode(local.envoy_outbound)
+        }
+
+        template {
+          destination = "local/envoy/sds-cert.json"
+          data        = jsonencode(local.envoy_sds_cert)
+        }
+
+        # The CA bundle of each peer an import names.
+        dynamic "template" {
+          for_each = local.outbound_peers
+
+          content {
+            destination = local.peer_ca_file[template.value]
             data        = var.peers[template.value].ca_bundle
           }
         }

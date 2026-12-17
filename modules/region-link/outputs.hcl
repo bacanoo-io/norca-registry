@@ -31,6 +31,11 @@ output "inbound_envoy_config" {
   description = "The configuration of the inbound link Envoy, which its task writes as local/envoy/inbound.json: the link listener with one filter chain per export and peer, and a cluster per export."
 }
 
+output "outbound_envoy_config" {
+  value       = local.envoy_outbound
+  description = "The configuration of the outbound link Envoy, which its task writes as local/envoy/outbound.json: a listener on 127.0.0.1 and the local port of each import, and a cluster per import to the peer's link gateways over mTLS."
+}
+
 output "envoy_cert_secret" {
   value       = local.envoy_sds_cert
   description = "The SDS file of the workload certificate of a link Envoy, local/envoy/sds-cert.json: the certificate and key of the mtls hook, read again when their directory changes."
