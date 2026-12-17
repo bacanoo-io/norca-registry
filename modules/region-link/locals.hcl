@@ -51,11 +51,14 @@ locals {
     ]
   ])
 
+  # The default local_name is the same as in the rules
+  # import_local_names_unique, import_local_names_are_services and
+  # services_distinct.
   import_routes = [
     for i, im in var.imports : {
       peer       = im.peer
       service    = im.service
-      local_name = im.local_name != "" ? im.local_name : "${im.peer}-${im.service}"
+      local_name = im.local_name != "" ? im.local_name : "${lower(im.peer)}-${im.service}"
       port       = var.local_port_base + 100 + i
       sni        = "${im.service}.${local.region}.${lower(im.peer)}.link"
       addresses  = im.addresses
@@ -66,10 +69,11 @@ locals {
   import_port = { for r in local.import_routes : r.local_name => r.port }
 }
 
-# The own region is a part of every SNI name, as a peer region's key is.
+# The own region is a part of every SNI name, as a peer region's key is: at
+# most 63 characters, so that an SNI name stays under 255 bytes.
 check "region_name" {
-  condition     = can(regex("^[A-Za-z0-9._-]+$", rigger.region))
-  error_message = "the name of this region is not a region name (letters, digits, '.', '-', '_'): it is a part of the SNI names of the links."
+  condition     = can(regex("^[A-Za-z0-9._-]{1,63}$", rigger.region))
+  error_message = "the name of this region is not a region name (letters, digits, '.', '-', '_', at most 63 characters): it is a part of the SNI names of the links."
 }
 
 check "no_link_to_itself" {

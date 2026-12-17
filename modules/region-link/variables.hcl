@@ -266,7 +266,7 @@ variable "exports" {
 }
 
 variable "imports" {
-  description = "Services of peer regions this region imports. peer: a key of peers; service: the name the peer exports it by; local_name: the local service the mesh clients reach it through, <peer>-<service> when empty; addresses: the peer's link gateways, host:port each (the peer's link port)."
+  description = "Services of peer regions this region imports. peer: a key of peers; service: the name the peer exports it by; local_name: the local service the mesh clients reach it through, <peer>-<service> with the peer in lower case when empty; addresses: the peer's link gateways, host:port each (the peer's link port)."
   type = list(object({
     peer       = string
     service    = string
@@ -289,7 +289,8 @@ variable "imports" {
       attribute "addresses" {
         min_items = 1
         item {
-          pattern = "^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+):[0-9]{1,5}$"
+          # host:port with a port of 1-65535.
+          pattern = "^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+):([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$"
         }
       }
     }
@@ -313,10 +314,12 @@ variable "peers" {
     group = "Peers"
   }
 
-  # The key is a region name and a part of the SNI names; the trust domain
-  # and the other names are segments of the peer's SPIFFE IDs.
+  # The key is a region name and a part of the SNI names, at most 63
+  # characters so that an SNI name stays under 255 bytes; the trust domain
+  # and the other names are segments of the peer's SPIFFE IDs, which are
+  # never "." or "..".
   validation {
-    key_pattern = "^[A-Za-z0-9._-]+$"
+    key_pattern = "^[A-Za-z0-9._-]{1,63}$"
     item {
       attribute "ca_bundle" {
         min_length = 1
@@ -328,13 +331,13 @@ variable "peers" {
         pattern = "^[a-zA-Z0-9-]{1,128}$"
       }
       attribute "job" {
-        pattern = "^[A-Za-z0-9._-]+$"
+        pattern = "^([A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.{3,})$"
       }
       attribute "inbound_group" {
-        pattern = "^[A-Za-z0-9._-]+$"
+        pattern = "^([A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.{3,})$"
       }
       attribute "outbound_group" {
-        pattern = "^[A-Za-z0-9._-]+$"
+        pattern = "^([A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*|\\.{3,})$"
       }
     }
   }
@@ -455,30 +458,42 @@ rule "imports_peer_known" {
   error_message = "imports[].peer names a region which is not in peers: the peer of an import needs its CA bundle in peers."
 }
 
+# The SNI names hold the region names in lower case: two peers that differ
+# in case only would give two chains of one SNI name.
+rule "peers_distinct_in_lower_case" {
+  condition     = length(distinct([for p in keys(var.peers) : lower(p)])) == length(var.peers)
+  error_message = "two keys of peers differ in case only: the SNI names hold the region names in lower case."
+}
+
 rule "ca_bundles_hold_certificates" {
   condition     = alltrue([for p in values(var.peers) : can(regex("-----BEGIN CERTIFICATE-----", p.ca_bundle))])
   error_message = "a ca_bundle of peers holds no PEM certificate (-----BEGIN CERTIFICATE-----): give the PEM text of the peer's roots, not a file name."
 }
 
-# The local name of an import is a service of this region: <peer>-<service>
-# when it is not given.
+# The local name of an import is a service of this region:
+# <lower(peer)>-<service> when it is not given. Rules can't read locals, so
+# the default is written in each rule that needs it and in
+# local.import_routes; a change changes every copy.
 rule "import_local_names_unique" {
-  condition     = length(distinct([for i in var.imports : i.local_name != "" ? i.local_name : "${i.peer}-${i.service}"])) == length(var.imports)
+  # Same default as import_local_names_are_services, services_distinct and local.import_routes.
+  condition     = length(distinct([for i in var.imports : i.local_name != "" ? i.local_name : "${lower(i.peer)}-${i.service}"])) == length(var.imports)
   error_message = "two imports have the same local_name (an empty local_name is <peer>-<service>): each import is its own local service."
 }
 
 rule "import_local_names_are_services" {
+  # Same default as import_local_names_unique, services_distinct and local.import_routes.
   condition = alltrue([
-    for i in var.imports : can(regex("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$", i.local_name != "" ? i.local_name : "${i.peer}-${i.service}"))
+    for i in var.imports : can(regex("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$", i.local_name != "" ? i.local_name : "${lower(i.peer)}-${i.service}"))
   ])
   error_message = "the local_name of an import (<peer>-<service> when empty) is not a service name: letters, digits and -, at most 63 characters. Give local_name for a peer whose name has . or _."
 }
 
 rule "services_distinct" {
+  # Same default as import_local_names_unique, import_local_names_are_services and local.import_routes.
   condition = (
     length(distinct([var.service_name, var.inbound_mesh_service, var.outbound_service])) == 3 &&
     alltrue([
-      for i in var.imports : !contains([var.service_name, var.inbound_mesh_service, var.outbound_service], i.local_name != "" ? i.local_name : "${i.peer}-${i.service}")
+      for i in var.imports : !contains([var.service_name, var.inbound_mesh_service, var.outbound_service], i.local_name != "" ? i.local_name : "${lower(i.peer)}-${i.service}")
     ])
   )
   error_message = "service_name, inbound_mesh_service, outbound_service and the local names of the imports are different services."

@@ -41,7 +41,69 @@ test "a name that is not a SPIFFE segment is refused" {
     peers = { "us east" = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
   }
 
-  expect_error = "var.peers has the key \"us east\", which does not match ^[A-Za-z0-9._-]+$"
+  expect_error = "var.peers has the key \"us east\", which does not match ^[A-Za-z0-9._-]{1,63}$"
+}
+
+test "a region name of 64 characters is refused" {
+  values = {
+    peers = { "${join("", [for n in range(64) : "a"])}" = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+  }
+
+  expect_error = "which does not match ^[A-Za-z0-9._-]{1,63}$"
+}
+
+test "an own region name of 64 characters is refused" {
+  region = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+  expect_error = "the name of this region is not a region name"
+}
+
+test "peers that differ in case only are refused" {
+  values = {
+    peers = {
+      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
+      US = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" }
+    }
+  }
+
+  expect_error = "two keys of peers differ in case only"
+}
+
+test "a job named . is refused" {
+  values = {
+    peers = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", job = "." } }
+  }
+
+  expect_error = "var.peers[\"us\"].job is \".\", which does not match"
+}
+
+test "a group named .. is refused" {
+  values = {
+    peers = {
+      us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", inbound_group = ".." }
+      ap = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", outbound_group = ".." }
+    }
+  }
+
+  expect_error = "var.peers[\"us\"].inbound_group is \"..\", which does not match"
+}
+
+test "segments with dots that are not . or .." {
+  values = {
+    peers = {
+      us = {
+        ca_bundle      = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
+        job            = "..."
+        inbound_group  = ".in"
+        outbound_group = "out.v2"
+      }
+    }
+  }
+
+  assert {
+    condition     = output.peer_spiffe_inbound["us"] == "spiffe://us.norca/ns/default/job/.../group/.in"
+    error_message = "a segment of dots and other characters is a SPIFFE segment"
+  }
 }
 
 test "a peer without a CA bundle is refused" {
@@ -85,6 +147,122 @@ test "an import without an address is refused" {
   expect_error = "var.imports[0].addresses has 0 items, fewer than 1"
 }
 
+test "an address with port 0 is refused" {
+  values = {
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:0"] }]
+  }
+
+  expect_error = "var.imports[0].addresses[0] is \"192.0.2.10:0\", which does not match"
+}
+
+test "an address with port 99999 is refused" {
+  values = {
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports = [{ peer = "us", service = "db", addresses = ["gw.us.example:99999"] }]
+  }
+
+  expect_error = "var.imports[0].addresses[0] is \"gw.us.example:99999\", which does not match"
+}
+
+test "addresses with ports 1 to 65535" {
+  values = {
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports = [{ peer = "us", service = "db", addresses = ["192.0.2.10:1", "gw.us.example:65535", "[2001:db8::1]:8443"] }]
+  }
+
+  assert {
+    condition     = length(output.import_routes[0].addresses) == 3
+    error_message = "ports 1 and 65535 and an IPv6 address are addresses"
+  }
+}
+
+test "a default local name that is not a service name is refused" {
+  values = {
+    peers   = { us_east = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports = [{ peer = "us_east", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  expect_error = "the local_name of an import (<peer>-<service> when empty) is not a service name"
+}
+
+test "a local name that is a service of the module is refused" {
+  values = {
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports = [{ peer = "us", service = "db", local_name = "region-link-out", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  expect_error = "service_name, inbound_mesh_service, outbound_service and the local names of the imports are different services"
+}
+
+test "two services of the module with one name are refused" {
+  values = {
+    inbound_mesh_service = "region-link"
+  }
+
+  expect_error = "service_name, inbound_mesh_service, outbound_service and the local names of the imports are different services"
+}
+
+test "89 exports fit" {
+  values = {
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = [for n in range(89) : { name = "e${n}", service = "s${n}", peers = ["us"] }]
+  }
+
+  assert {
+    condition     = output.export_chains[88].upstream_port == 21089
+    error_message = "the last export port is local_port_base + 89"
+  }
+}
+
+test "90 exports are refused" {
+  values = {
+    peers   = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    exports = [for n in range(90) : { name = "e${n}", service = "s${n}", peers = ["us"] }]
+  }
+
+  expect_error = "at most 89 exports"
+}
+
+test "import ports past 65535 are refused" {
+  values = {
+    local_port_base = 65000
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports         = [for n in range(437) : { peer = "us", service = "s${n}", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  expect_error = "the local ports of the imports (local_port_base + 100 + their index) go past 65535"
+}
+
+test "import ports up to 65535 fit" {
+  values = {
+    local_port_base = 65000
+    peers           = { us = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports         = [for n in range(436) : { peer = "us", service = "s${n}", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition     = output.import_routes[435].port == 65535
+    error_message = "the last import port is 65535"
+  }
+}
+
+test "too little CPU for Envoy is refused" {
+  values = {
+    envoy_resources = { cpu = 10, memory = 128 }
+  }
+
+  expect_error = "envoy_resources: cpu is a whole number of at least 20"
+}
+
+test "exec without an Envoy binary is refused" {
+  values = {
+    envoy_driver = "exec"
+  }
+
+  expect_error = "envoy_driver = \"exec\" needs envoy_binary"
+}
+
 test "a link port among the local ports is refused" {
   values = {
     port = 21001
@@ -102,6 +280,18 @@ test "local_name defaults to <peer>-<service>" {
   assert {
     condition     = output.import_routes[0].local_name == "us-db"
     error_message = "an import without local_name is the local service <peer>-<service>"
+  }
+}
+
+test "the default local_name has the peer in lower case" {
+  values = {
+    peers   = { US = { ca_bundle = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n" } }
+    imports = [{ peer = "US", service = "db", addresses = ["192.0.2.10:8443"] }]
+  }
+
+  assert {
+    condition     = output.import_routes[0].local_name == "us-db" && output.import_routes[0].sni == "db.global.us.link"
+    error_message = "the default local_name writes the peer in lower case, as the SNI does"
   }
 }
 
