@@ -485,13 +485,24 @@ locals {
     resources = [
       for r in local.import_routes : {
         "@type" = local.xds_cluster_type
-        # The bridge network is IPv4 only: a name's AAAA records would be
-        # gateways no link reaches (the rule addresses_ipv4 refuses IPv6
-        # addresses).
-        name              = "import_${r.peer}_${r.service}"
-        type              = "STRICT_DNS"
-        dns_lookup_family = "V4_ONLY"
-        connect_timeout   = "5s"
+        name    = "import_${r.peer}_${r.service}"
+        # A DNS cluster in the form of Envoy's cluster extension (the
+        # top-level DNS fields of type STRICT_DNS are deprecated): every
+        # address of a name is a gateway of its own, resolved again every
+        # 5 seconds (Envoy's default, written out); an IP address resolves
+        # to itself. The bridge network is IPv4 only: a name's AAAA records
+        # would be gateways no link reaches (the rule addresses_ipv4 refuses
+        # IPv6 addresses).
+        cluster_type = {
+          name = "envoy.cluster.dns"
+          typed_config = {
+            "@type"                          = "type.googleapis.com/envoy.extensions.clusters.dns.v3.DnsCluster"
+            dns_refresh_rate                 = "5s"
+            dns_lookup_family                = "V4_ONLY"
+            all_addresses_in_single_endpoint = false
+          }
+        }
+        connect_timeout = "5s"
         load_assignment = {
           cluster_name = "import_${r.peer}_${r.service}"
           endpoints = [{
@@ -743,10 +754,10 @@ check "no_link_to_itself" {
 
 # A Variable holds at most 64 KiB (the length of its item names and values;
 # the link table is ASCII): one inbound filter chain (export x peer) takes
-# about 1.2 KB, an export's cluster 0.3 KB; one import about 3 KB, its chain
-# (TLS and the intentions filter) 1.2 KB and its cluster 1.6 KB with two
-# gateway addresses (measured on the render, 2026-12-17: 20 imports with
-# names of 7 to 10 letters take 60488 bytes).
+# about 1.2 KB, an export's cluster 0.3 KB; one import about 3.2 KB, its
+# chain (TLS and the intentions filter) 1.2 KB and its cluster 1.8 KB with
+# two gateway addresses (measured on the render, 2026-12-17: 20 imports with
+# names of 7 to 10 letters take 64088 bytes).
 check "link_table_size" {
   condition = alltrue([
     for d, v in local.link_variables : strlen(join("", concat(keys(v.items), values(v.items)))) <= 65536

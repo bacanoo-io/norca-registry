@@ -1201,13 +1201,27 @@ test "an import goes to the peer gateway" {
   }
 
   assert {
-    condition     = [for c in output.link_tables.outbound.clusters.resources : [c.name, c.type]] == [["import_us_db", "STRICT_DNS"], ["import_ap_kv", "STRICT_DNS"]]
-    error_message = "one STRICT_DNS cluster per import"
+    condition     = [for c in output.link_tables.outbound.clusters.resources : [c.name, c.cluster_type.name]] == [["import_us_db", "envoy.cluster.dns"], ["import_ap_kv", "envoy.cluster.dns"]]
+    error_message = "one DNS cluster per import, in the form of Envoy's cluster extension"
   }
 
   assert {
-    condition     = alltrue([for c in output.link_tables.outbound.clusters.resources : c.dns_lookup_family == "V4_ONLY"])
-    error_message = "the bridge network is IPv4 only: a DNS name of a gateway resolves to its A records"
+    condition = alltrue([for c in output.link_tables.outbound.clusters.resources : c.cluster_type.typed_config == {
+      "@type"                          = "type.googleapis.com/envoy.extensions.clusters.dns.v3.DnsCluster"
+      dns_refresh_rate                 = "5s"
+      dns_lookup_family                = "V4_ONLY"
+      all_addresses_in_single_endpoint = false
+    }])
+    error_message = "the bridge network is IPv4 only: a DNS name of a gateway resolves to its A records, each a gateway of its own, every 5 seconds"
+  }
+
+  # The top-level DNS fields of a cluster are deprecated in Envoy.
+  assert {
+    condition = alltrue([
+      for c in output.link_tables.outbound.clusters.resources :
+      length(setintersection(keys(c), ["type", "dns_lookup_family", "dns_refresh_rate", "respect_dns_ttl", "dns_resolution_config", "typed_dns_resolver_config"])) == 0
+    ])
+    error_message = "no cluster has a top-level cluster type or DNS field"
   }
 
   assert {
