@@ -1,0 +1,515 @@
+# SPDX-FileCopyrightText: 2026 Norca contributors
+# SPDX-License-Identifier: MPL-2.0
+
+# ---------------------------------------------------------------------------
+# Job and placement
+# ---------------------------------------------------------------------------
+
+variable "job_name" {
+  description = "Name of the job. The peers name it in their values (peers.<region>.job): the SPIFFE IDs of the two groups carry it."
+  type        = string
+  default     = "region-link"
+
+  ui {
+    tab   = "general"
+    group = "Job"
+  }
+
+  validation {
+    pattern = "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,52}$"
+  }
+}
+
+variable "namespace" {
+  description = "Namespace of the job. The peers name it in their values (peers.<region>.namespace): the SPIFFE IDs of the two groups carry it."
+  type        = string
+  default     = "default"
+
+  ui {
+    tab   = "general"
+    group = "Job"
+  }
+
+  validation {
+    pattern = "^[a-zA-Z0-9-]{1,128}$"
+  }
+}
+
+variable "datacenters" {
+  description = "Datacenters of the job."
+  type        = list(string)
+  default     = ["*"]
+
+  ui {
+    tab   = "general"
+    group = "Placement"
+  }
+
+  validation {
+    min_items = 1
+    item {
+      min_length = 1
+    }
+  }
+}
+
+variable "node_pool" {
+  description = "Node pool of the job, e.g. the pool of the gateway nodes that the peer regions reach. Empty uses the default node pool."
+  type        = string
+  default     = ""
+
+  ui {
+    tab    = "general"
+    group  = "Placement"
+    widget = "node-pool-select"
+  }
+}
+
+variable "constraints" {
+  description = "Extra placement constraints, e.g. {attribute = \"$${meta.gateway}\", operator = \"=\", value = \"true\"}."
+  type = list(object({
+    attribute = string
+    operator  = optional(string, "=")
+    value     = optional(string, "")
+  }))
+  default = []
+
+  ui {
+    tab   = "general"
+    group = "Placement"
+  }
+
+  validation {
+    item {
+      attribute "operator" {
+        one_of = ["=", "!=", ">", ">=", "<", "<=", "regexp", "set_contains", "set_contains_any", "is_set", "is_not_set", "version", "semver"]
+      }
+    }
+  }
+}
+
+variable "inbound_count" {
+  description = "Instances of the inbound group (the exports), each with the link port on its node."
+  type        = number
+  default     = 1
+
+  ui {
+    tab   = "general"
+    group = "Placement"
+  }
+
+  validation {
+    min     = 1
+    integer = true
+  }
+}
+
+variable "outbound_count" {
+  description = "Instances of the outbound group (the imports)."
+  type        = number
+  default     = 1
+
+  ui {
+    tab   = "general"
+    group = "Placement"
+  }
+
+  validation {
+    min     = 1
+    integer = true
+  }
+}
+
+variable "distinct_hosts" {
+  description = "Place the instances of a group on different nodes. The inbound instances publish the same static link port."
+  type        = bool
+  default     = true
+
+  ui {
+    tab   = "general"
+    group = "Placement"
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Ports and services
+# ---------------------------------------------------------------------------
+
+variable "port" {
+  description = "The link port: the static port of the inbound group on its nodes, which the peer regions connect to (their imports' addresses). The only port the module publishes."
+  type        = number
+  default     = 8443
+
+  ui {
+    tab   = "general"
+    group = "Network"
+  }
+
+  validation {
+    min     = 1
+    max     = 65535
+    integer = true
+  }
+}
+
+variable "host_network" {
+  description = "Client host network the link port is bound to, e.g. the interface the peer regions reach. Empty: the default network of the node."
+  type        = string
+  default     = ""
+
+  ui {
+    tab   = "general"
+    group = "Network"
+  }
+}
+
+variable "local_port_base" {
+  description = "First of the local ports inside the groups' network namespaces, never published on the node: the inbound mesh service on local_port_base, the exports on local_port_base + 1 + their index, the outbound app service on local_port_base + 90, the imports on local_port_base + 100 + their index."
+  type        = number
+  default     = 21000
+
+  ui {
+    tab   = "general"
+    group = "Network"
+  }
+
+  validation {
+    min     = 1024
+    max     = 65000
+    integer = true
+  }
+}
+
+variable "service_name" {
+  description = "Service of the inbound link listener (mtls mode app). It is the source that the intentions of this region name to let the link reach an exported service: region-link -> postgres."
+  type        = string
+  default     = "region-link"
+
+  ui {
+    tab   = "general"
+    group = "Services"
+  }
+
+  validation {
+    pattern = "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$"
+  }
+}
+
+variable "inbound_mesh_service" {
+  description = "Service of the inbound group in mtls mode sidecar, whose upstreams are the exported local services."
+  type        = string
+  default     = "region-link-in"
+
+  ui {
+    tab   = "general"
+    group = "Services"
+  }
+
+  validation {
+    pattern = "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$"
+  }
+}
+
+variable "outbound_service" {
+  description = "Service of the outbound link Envoy (mtls mode app), which holds the client certificate the peers admit."
+  type        = string
+  default     = "region-link-out"
+
+  ui {
+    tab   = "general"
+    group = "Services"
+  }
+
+  validation {
+    pattern = "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$"
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Links: exports, imports and peers
+# ---------------------------------------------------------------------------
+
+variable "exports" {
+  description = "Local services this region exports. name: the name the peers import it by (lower case letters, digits and -); service: the local service; namespace: its namespace, the job's when empty; peers: the regions that may reach it, keys of peers."
+  type = list(object({
+    name      = string
+    service   = string
+    namespace = optional(string, "")
+    peers     = list(string)
+  }))
+  default = []
+
+  ui {
+    tab    = "links"
+    group  = "Exports"
+    widget = "object-list"
+  }
+
+  validation {
+    unique_by = "name"
+    item {
+      attribute "name" {
+        pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+      }
+      attribute "service" {
+        pattern = "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$"
+      }
+      attribute "namespace" {
+        pattern = "^([a-zA-Z0-9-]{1,128})?$"
+      }
+      attribute "peers" {
+        min_items = 1
+        unique    = true
+      }
+    }
+  }
+}
+
+variable "imports" {
+  description = "Services of peer regions this region imports. peer: a key of peers; service: the name the peer exports it by; local_name: the local service the mesh clients reach it through, <peer>-<service> when empty; addresses: the peer's link gateways, host:port each (the peer's link port)."
+  type = list(object({
+    peer       = string
+    service    = string
+    local_name = optional(string, "")
+    addresses  = list(string)
+  }))
+  default = []
+
+  ui {
+    tab    = "links"
+    group  = "Imports"
+    widget = "object-list"
+  }
+
+  validation {
+    item {
+      attribute "service" {
+        pattern = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+      }
+      attribute "addresses" {
+        min_items = 1
+        item {
+          pattern = "^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+):[0-9]{1,5}$"
+        }
+      }
+    }
+  }
+}
+
+variable "peers" {
+  description = "The peer regions by region name. ca_bundle: the PEM of the peer's mTLS roots (public; norca mtls roots -pem in that region); trust_domain: the peer's, by default Norca's default of its region name (lower case, other characters than a-z 0-9 . _ - as -, then .norca); namespace, job, inbound_group, outbound_group: where the peer runs its region-link release."
+  type = map(object({
+    ca_bundle      = string
+    trust_domain   = optional(string, "")
+    namespace      = optional(string, "default")
+    job            = optional(string, "region-link")
+    inbound_group  = optional(string, "inbound")
+    outbound_group = optional(string, "outbound")
+  }))
+  default = {}
+
+  ui {
+    tab   = "links"
+    group = "Peers"
+  }
+
+  # The key is a region name and a part of the SNI names; the trust domain
+  # and the other names are segments of the peer's SPIFFE IDs.
+  validation {
+    key_pattern = "^[A-Za-z0-9._-]+$"
+    item {
+      attribute "ca_bundle" {
+        min_length = 1
+      }
+      attribute "trust_domain" {
+        pattern = "^([a-z0-9._-]+)?$"
+      }
+      attribute "namespace" {
+        pattern = "^[a-zA-Z0-9-]{1,128}$"
+      }
+      attribute "job" {
+        pattern = "^[A-Za-z0-9._-]+$"
+      }
+      attribute "inbound_group" {
+        pattern = "^[A-Za-z0-9._-]+$"
+      }
+      attribute "outbound_group" {
+        pattern = "^[A-Za-z0-9._-]+$"
+      }
+    }
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Envoy
+# ---------------------------------------------------------------------------
+
+variable "envoy_driver" {
+  description = "Driver of the link Envoy tasks: docker, podman, or exec (an Envoy binary on the nodes). The tasks run in the groups' network namespaces."
+  type        = string
+  default     = "docker"
+
+  ui {
+    tab   = "envoy"
+    group = "Envoy"
+  }
+
+  validation {
+    one_of = ["docker", "podman", "exec"]
+  }
+}
+
+variable "envoy_image" {
+  description = "Envoy image of the link tasks (docker, podman), e.g. docker.io/envoyproxy/envoy:v1.40.1. Empty uses the image of the node meta (norca.mtls.envoy_image)."
+  type        = string
+  default     = ""
+
+  ui {
+    tab   = "envoy"
+    group = "Envoy"
+  }
+}
+
+variable "envoy_binary" {
+  description = "Path of the Envoy binary on the nodes (exec)."
+  type        = string
+  default     = ""
+
+  ui {
+    tab   = "envoy"
+    group = "Envoy"
+  }
+}
+
+variable "envoy_log_level" {
+  description = "Envoy log level of the link tasks (trace, debug, info, warning, error, critical, off). Empty uses the node meta norca.mtls.envoy_log_level (default info)."
+  type        = string
+  default     = ""
+
+  ui {
+    tab   = "envoy"
+    group = "Envoy"
+  }
+
+  validation {
+    one_of = ["", "trace", "debug", "info", "warning", "warn", "error", "critical", "off"]
+  }
+}
+
+variable "envoy_resources" {
+  description = "Resources of each link Envoy task: cpu in MHz, memory in MB."
+  type = object({
+    cpu    = number
+    memory = number
+  })
+  default = {
+    cpu    = 200
+    memory = 128
+  }
+
+  ui {
+    tab   = "envoy"
+    group = "Envoy"
+  }
+}
+
+variable "metrics_enabled" {
+  description = "Expose the Prometheus statistics of the link Envoys (/stats/prometheus only), registered as <service_name>-metrics services."
+  type        = bool
+  default     = false
+
+  ui {
+    tab   = "envoy"
+    group = "Metrics"
+  }
+}
+
+variable "metrics_port" {
+  description = "Port of the metrics listener on the node; 0 (default) picks a dynamic port, which the collector finds through the catalog."
+  type        = number
+  default     = 0
+
+  ui {
+    tab   = "envoy"
+    group = "Metrics"
+  }
+
+  validation {
+    min     = 0
+    max     = 65535
+    integer = true
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Rules: conditions across the variables, checked before rendering.
+# ---------------------------------------------------------------------------
+
+rule "exports_peers_known" {
+  condition     = alltrue(flatten([for e in var.exports : [for p in e.peers : contains(keys(var.peers), p)]]))
+  error_message = "exports[].peers names a region which is not in peers: every peer of an export needs its CA bundle in peers."
+}
+
+rule "imports_peer_known" {
+  condition     = alltrue([for i in var.imports : contains(keys(var.peers), i.peer)])
+  error_message = "imports[].peer names a region which is not in peers: the peer of an import needs its CA bundle in peers."
+}
+
+rule "ca_bundles_hold_certificates" {
+  condition     = alltrue([for p in values(var.peers) : can(regex("-----BEGIN CERTIFICATE-----", p.ca_bundle))])
+  error_message = "a ca_bundle of peers holds no PEM certificate (-----BEGIN CERTIFICATE-----): give the PEM text of the peer's roots, not a file name."
+}
+
+# The local name of an import is a service of this region: <peer>-<service>
+# when it is not given.
+rule "import_local_names_unique" {
+  condition     = length(distinct([for i in var.imports : i.local_name != "" ? i.local_name : "${i.peer}-${i.service}"])) == length(var.imports)
+  error_message = "two imports have the same local_name (an empty local_name is <peer>-<service>): each import is its own local service."
+}
+
+rule "import_local_names_are_services" {
+  condition = alltrue([
+    for i in var.imports : can(regex("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$", i.local_name != "" ? i.local_name : "${i.peer}-${i.service}"))
+  ])
+  error_message = "the local_name of an import (<peer>-<service> when empty) is not a service name: letters, digits and -, at most 63 characters. Give local_name for a peer whose name has . or _."
+}
+
+rule "services_distinct" {
+  condition = (
+    length(distinct([var.service_name, var.inbound_mesh_service, var.outbound_service])) == 3 &&
+    alltrue([
+      for i in var.imports : !contains([var.service_name, var.inbound_mesh_service, var.outbound_service], i.local_name != "" ? i.local_name : "${i.peer}-${i.service}")
+    ])
+  )
+  error_message = "service_name, inbound_mesh_service, outbound_service and the local names of the imports are different services."
+}
+
+rule "export_ports" {
+  condition     = length(var.exports) <= 89
+  error_message = "at most 89 exports: their local ports are local_port_base + 1 to local_port_base + 89."
+}
+
+rule "import_ports" {
+  condition     = var.local_port_base + 99 + length(var.imports) <= 65535
+  error_message = "the local ports of the imports (local_port_base + 100 + their index) go past 65535: lower local_port_base."
+}
+
+rule "link_port_not_local" {
+  condition     = var.port < var.local_port_base || var.port >= var.local_port_base + 100 + length(var.imports)
+  error_message = "port is one of the local ports (local_port_base to local_port_base + 99 + the number of imports): the link port is published on the node, the local ports never are."
+}
+
+rule "envoy_resources" {
+  condition = (
+    floor(var.envoy_resources.cpu) == var.envoy_resources.cpu &&
+    var.envoy_resources.cpu >= 20 &&
+    floor(var.envoy_resources.memory) == var.envoy_resources.memory &&
+    var.envoy_resources.memory >= 32
+  )
+  error_message = "envoy_resources: cpu is a whole number of at least 20, memory a whole number of at least 32."
+}
+
+rule "envoy_binary" {
+  condition     = var.envoy_driver != "exec" || var.envoy_binary != ""
+  error_message = "envoy_driver = \"exec\" needs envoy_binary, the path of Envoy on the nodes."
+}
