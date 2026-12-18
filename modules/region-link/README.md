@@ -254,6 +254,16 @@ A key of `peers` that no export or import names is refused (a misspelt
 region would do nothing). The `ca_bundle` and `trust_domain` of 0.1.0 are
 refused with a message: remove them.
 
+**Who owns a link identity.** Whoever may submit the job `<job>` in the
+namespace `<namespace>` of a region owns that region's link identities
+`.../ns/<namespace>/job/<job>/group/<group>`: the servers of the region
+sign the link certificate for any allocation of that job and group. That
+holds in a region listed as a peer that runs no such group too: an
+export-only region has no `outbound` group, yet the regions that export to
+it admit its `outbound` identity. So install the release in a namespace
+where only its operators have `submit-job`, and do not list a peer for an
+export before that peer's release exists.
+
 **SNI names.** The SNI name of a link is
 `<export>.<caller region>.<receiver region>.link`, with the region names in
 lower case: eu calls us's `db` as `db.eu.us.link`, us calls eu's `api` as
