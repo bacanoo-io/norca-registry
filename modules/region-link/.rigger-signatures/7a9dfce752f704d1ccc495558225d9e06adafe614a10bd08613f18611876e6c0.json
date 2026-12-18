@@ -1,4 +1,4 @@
 {
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/region-link\"},\"image\":{\"docker-manifest-digest\":\"sha256:68cc06c7109b0809c0a67c73e9dafdd2ecc90f513536264c5d8795a37bc961dc\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"region-link\",\"rigger.version\":\"0.1.0\"}}",
-  "signature": "MEUCIQDcQ4m30NiN8yeEUMrnd4IKgIINoK8eD9QrDz1v5HnMIgIgSTlSVSttJTBUah7tTJB/A+rI7W4yXd215xSG3p6rXWs="
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/region-link\"},\"image\":{\"docker-manifest-digest\":\"sha256:4f7858628d8d92e6eb159a2d8ed2aa2b25f9b56af10dd541669a79826ba0bb13\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"region-link\",\"rigger.version\":\"0.2.0\"}}",
+  "signature": "MEQCIGEn6lRtXNlz6P0Py9735Al6AvgpevPBrF63C+lkbT0vAiBzxOAZfemMQEy48jLdJzoC4q9wVRscrfVre/SPa9oGTA=="
 }
