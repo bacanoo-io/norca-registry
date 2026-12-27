@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The GitOps bindings (internal/operator/kind/binding.kind.hcl and
-# binding.schema.json of norca-deployer, commit 81f36a1; the schema is
+# binding.schema.json of norca-deployer, commit 554de8e; the schema is
 # copied from there, the module can't reference another repository).
 # norca-gitops runs the binding of each object: it follows a Git
 # repository or a published stack and applies it with the tokens the object
@@ -233,6 +233,12 @@ kind "binding" {
                 enum = ["apply", "plan-only"]
               }
               prune = {
+                type = "boolean"
+              }
+              prune_data = {
+                type = "boolean"
+              }
+              full = {
                 type = "boolean"
               }
               poll_interval = {

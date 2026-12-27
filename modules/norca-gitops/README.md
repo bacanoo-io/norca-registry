@@ -214,13 +214,17 @@ uninstalling the release leaves it
 
 The schema of `binding.kind.hcl` is **copied** from
 `internal/operator/kind/binding.schema.json` of norca-deployer, commit
-`81f36a1` (a module can't reference another repository); the rules and columns are those of
+`554de8e` (a module can't reference another repository); the rules and columns are those of
 `binding.kind.hcl` there. When the schema changes in norca-deployer, copy it again and raise the
 version of the module.
 
 The spec takes `values_files`, the values files of the subpath merged in
 their order (`${region}` in a name is the region of the run, a trailing `?`
-makes a file optional). The first rule takes exactly one of `repository` and
+makes a file optional). The policy takes `prune_data`, which allows the
+deletes of data together with `prune` (the secrets of a namespace that goes
+and, of a workbook binding, Variables, CSI volumes and Consul KV keys), and
+`full`, which sends every stack without asking first which of them changed.
+The first rule takes exactly one of `repository` and
 `published`.
 
 ## Install
@@ -231,7 +235,7 @@ From the global registry, synced once in the region:
 norca namespace apply -description "Norca operators" norca-system   # once
 norca rigger registry sync global
 norca operator api -namespace norca-system -X PUT /v1/rigger/install <<'EOF'
-{"Release": "norca-gitops", "Registry": "global", "Module": "norca/norca-gitops", "Version": "~> 0.3"}
+{"Release": "norca-gitops", "Registry": "global", "Module": "norca/norca-gitops", "Version": "~> 0.4"}
 EOF
 norca rigger release status norca-gitops -namespace norca-system
 ```
