@@ -225,3 +225,7 @@ comments of the examples and the descriptions of the variables name Rigger's
 commands and modules instead of packs.
 
 Version 0.3.0 adds the output `service_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.
+
+Version 0.3.1 repairs `buckets`. The task `create-buckets` asked 127.0.0.1 for
+the store, which is its own container, so it failed after 10 minutes. It now
+uses the address of the port `s3` on the node.

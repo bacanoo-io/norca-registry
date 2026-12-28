@@ -181,7 +181,8 @@ directory, then a poststop task (`dump_upload_image`, curl) uploads it to
 instance of `dump_storage_service` (`rustfs`) in the namespace of the job, or
 `dump_storage_endpoint`. Create the bucket with the rustfs module (`buckets`),
 give the S3 user write access to it only, and expire old dumps with a
-lifecycle rule. The dumps are not encrypted.
+lifecycle rule. The dumps are not encrypted. If `pg_dumpall` fails, the job
+fails and uploads nothing.
 
 Restore (outline): stop the clients, start a server with an empty data
 directory, then
@@ -255,3 +256,8 @@ descriptions of the variables name Rigger's commands and modules instead of
 packs.
 
 Version 0.5.0 adds the output `service_ref`: a `service_ref()` of the service, for the variable of the type `service_ref` of another module. The resources are the same.
+
+Version 0.5.1 never uploads half a dump. When `pg_dumpall` failed, the job
+`dump` uploaded what there was and ended with success. It now fails and uploads
+nothing. Look at the dumps that an older version made: a complete one ends with
+the line `-- PostgreSQL database cluster dump complete`.

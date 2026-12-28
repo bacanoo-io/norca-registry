@@ -213,7 +213,9 @@ job "forgejo" {
     }
 
     # Creates the initial admin once Forgejo is ready; an existing user of
-    # the name is left alone (the password is only set at creation).
+    # the name is left alone (the password is only set at creation). The task
+    # has a container and a network of its own, so it reaches Forgejo on the
+    # address of its port on the node.
     dynamic "task" {
       for_each = var.admin_enabled ? ["create-admin"] : []
       labels   = [task.value]
@@ -295,7 +297,7 @@ job "forgejo" {
             set -eu
             mkdir -p /tmp/gitea
             i=0
-            until curl -fsSk -o /dev/null "${local.scheme}://127.0.0.1:3000/api/healthz"; do
+            until curl -fsSk -o /dev/null "${local.scheme}://$NORCA_ADDR_http/api/healthz"; do
               i=$((i + 1))
               if [ "$i" -ge 120 ]; then echo "Forgejo is not ready after 10 minutes" >&2; exit 1; fi
               sleep 5

@@ -199,7 +199,9 @@ job "rustfs" {
 
     # Creates the buckets once the store is ready (S3 CreateBucket, signed
     # with AWS SigV4 by the curl of the RustFS image). Existing buckets are
-    # left alone; Norca never creates its backup bucket itself.
+    # left alone; Norca never creates its backup bucket itself. The task has
+    # a container and a network of its own, so it reaches the store on the
+    # address of its port on the node.
     dynamic "task" {
       for_each = length(var.buckets) > 0 ? ["create-buckets"] : []
       labels   = [task.value]
@@ -232,7 +234,7 @@ job "rustfs" {
           data        = <<-EOF
             #!/bin/sh
             set -u
-            s3="http://127.0.0.1:${var.s3_port}"
+            s3="http://$NORCA_ADDR_s3"
             i=0
             until curl -fsS -o /dev/null "$s3/health/ready"; do
               i=$((i + 1))

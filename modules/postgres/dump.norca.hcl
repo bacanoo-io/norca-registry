@@ -40,7 +40,9 @@ job "dump" {
     }
 
     # The dump goes into the shared allocation directory; the upload task
-    # sends it once the dump task has finished.
+    # sends it once the dump task has finished. A dump that stopped halfway
+    # gets no name, so it is not sent: the status of the pipe is that of
+    # gzip, so pg_dumpall notes its success beside it.
     task "dump" {
       driver = "docker"
       user   = local.user
@@ -82,7 +84,14 @@ job "dump" {
           set -eu
           umask 077
           name="${local.job}-$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
-          pg_dumpall --clean --if-exists | gzip > "$NORCA_ALLOC_DIR/data/$name.tmp"
+          complete="$NORCA_ALLOC_DIR/data/dump.complete"
+          rm -f "$complete" "$NORCA_ALLOC_DIR"/data/*.tmp
+          { pg_dumpall --clean --if-exists && touch "$complete"; } | gzip > "$NORCA_ALLOC_DIR/data/$name.tmp"
+          if [ ! -e "$complete" ]; then
+            echo "pg_dumpall failed: the dump is not complete and is not uploaded" >&2
+            rm -f "$NORCA_ALLOC_DIR/data/$name.tmp"
+            exit 1
+          fi
           mv "$NORCA_ALLOC_DIR/data/$name.tmp" "$NORCA_ALLOC_DIR/data/$name"
           echo "$name" > "$NORCA_ALLOC_DIR/data/dump.name"
           echo "dumped $name ($(du -h "$NORCA_ALLOC_DIR/data/$name" | cut -f1))"
