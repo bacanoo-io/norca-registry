@@ -120,7 +120,8 @@ nobody must wait for a new version of the module.
   that the documentation advises against, with a variable that allows it for a recovery.
 - **A database, a cache or a store that the pack starts in the same job** becomes a
   module of its own (postgres, redis, nats and rustfs exist). The module takes a
-  `service_ref` and the path of a secret. It stays in the job only if nothing else can
+  `service_ref` and the path of a secret. Both together are a stack (the skill
+  `write-stack`). It stays in the job only if nothing else can
   ever use it.
 - **What a change of `mode` does to the data** of an installed release: read it in the
   documentation, and write the way from one mode to the other into the README. If there is

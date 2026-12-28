@@ -16,11 +16,13 @@ beside it.
 | --- | --- |
 | How a module is written | [Writing a module](https://bacanoo-io.github.io/norca-doc/docs/rigger/writing-a-module/), [module language](https://bacanoo-io.github.io/norca-doc/docs/rigger/module-language/), [functions](https://bacanoo-io.github.io/norca-doc/docs/rigger/expressions-and-functions/) |
 | What a job may hold | [Job specification](https://bacanoo-io.github.io/norca-doc/docs/job-specification/), and `norca/jobspec2` and `norca/api` in the sources of Norca |
+| How a stack is written | [Writing a stack](https://bacanoo-io.github.io/norca-doc/docs/rigger/writing-a-stack/), [stack language](https://bacanoo-io.github.io/norca-doc/docs/rigger/stack-language/) |
 | A small module to copy the style from | `modules/redis` |
 | A module with a single and a cluster mode | `modules/openobserve`, `modules/nats`, `modules/rustfs` |
 | Secrets, TLS, a job that runs once | `modules/postgres`, `modules/forgejo` |
 | What Norca adds to a job (secrets, mTLS, check roles, disruption budget, autoscaling ...) | `.claude/skills/convert-nomad-pack/references/norca-settings.md`, useful for a new module too |
 | Turning a Nomad pack into a module | the skill `.claude/skills/convert-nomad-pack/SKILL.md`; read it before the first file, whatever agent you are |
+| Installing several modules together | the skill `.claude/skills/write-stack/SKILL.md`, in the same way |
 
 A checkout of Norca is usually beside this one (`../norca`), and one of the
 documentation in `../norca-doc` (`content/docs`). They are newer than the published

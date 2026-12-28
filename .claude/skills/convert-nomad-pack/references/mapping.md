@@ -9,7 +9,7 @@ template of a task and stays, because the client renders it.
 | In the pack | In the module |
 | --- | --- |
 | `metadata.hcl`: `app.url`, `pack.name`, `pack.description` | `module { url, name, description }`, and new: `license`, `category`, `keywords`, `requires` |
-| `dependency "x"` in `metadata.hcl` | `requires { module "x" }` and a `service_ref` variable, or both modules in a stack. Not a child module: a child is a directory of this repository |
+| `dependency "x"` in `metadata.hcl` | `requires { module "x" }` and a `service_ref` variable, or both modules in a stack (the skill `write-stack`). Not a child module: a child is a directory of this repository |
 | variables `region`, `namespace` | gone: `rigger.region`, `rigger.namespace` |
 | `job_name`, `[[ meta "pack.name" . ]]` | `coalesce(var.job_name, rigger.release)`, or `rigger.release` alone |
 | `[[ var "a.b" . ]]`, `[[ (var "a" .).b ]]`, old form `[[ .<pack>.a.b ]]` | `var.a.b` |
