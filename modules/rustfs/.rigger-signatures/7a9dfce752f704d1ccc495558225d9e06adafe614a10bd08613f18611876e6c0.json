@@ -1,4 +1,4 @@
 {
-  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/rustfs\"},\"image\":{\"docker-manifest-digest\":\"sha256:585d7f22c1f7a359b1923bab3897df881499c2b8f7f8de5f348d51e21dabe32a\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"rustfs\",\"rigger.version\":\"0.3.0\"}}",
-  "signature": "MEUCIQC8AaYQekpcDhiJGW4fSIRLKwvv6zoHNcozkq8nkXEnawIgfnmkipdXw4d4mxtuO5N0RKQW8dmZ6be9f0b49PJQai0="
+  "payload": "{\"critical\":{\"identity\":{\"docker-reference\":\"rigger/rustfs\"},\"image\":{\"docker-manifest-digest\":\"sha256:7de45a2f0858023c7011747f4c344a1b8aeeb3146de0d78767df549a0694eb9f\"},\"type\":\"cosign container image signature\"},\"optional\":{\"rigger.module\":\"rustfs\",\"rigger.version\":\"0.3.1\"}}",
+  "signature": "MEUCIQCtJRSKyQkXpQHT5KzIDJHHMUixGn990Cx+3Y0OWV43kAIgKvBd6VH/lX8DTeGNH6UpW4G+ayBXU6PrKYQlkAAAcf4="
 }
