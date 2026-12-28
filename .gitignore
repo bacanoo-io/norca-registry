@@ -18,3 +18,8 @@
 *~
 .DS_Store
 Thumbs.db
+
+# Agents: settings of one person, and signing keys, which are never in a repository
+.claude/settings.local.json
+CLAUDE.local.md
+*.key
